@@ -434,6 +434,251 @@ void main() {
         throwsA(isA<ArgumentError>()),
       );
     });
+
+    test('drops non-MCQ candidates and only returns valid MCQ candidates',
+        () async {
+      final src = _makeQuestion(
+        id: 'src_mcq_only',
+        knowledgePoints: const ['矛盾的普遍性与特殊性'],
+      );
+      await questionRepo.insertQuestions([src]);
+
+      final service = buildService(
+        MockClient((_) async {
+          return _chatJsonResponse({
+            'items': [
+              {
+                'type': 'true_false',
+                'stem': '判断题：矛盾普遍性寓于特殊性之中',
+                'options': [
+                  {'key': 'A', 'text': '正确'},
+                  {'key': 'B', 'text': '错误'},
+                ],
+                'correctAnswers': ['A'],
+                'explanation': '应被过滤',
+                'moduleName': '马原',
+                'targetKnowledgePoint': '矛盾的普遍性与特殊性',
+                'similarityReason': 'non-mcq',
+              },
+              {
+                'type': '填空题',
+                'stem': '填空题：事物的根本属性是____',
+                'options': [
+                  {'key': 'A', 'text': '运动'},
+                  {'key': 'B', 'text': '静止'},
+                ],
+                'correctAnswers': ['A'],
+                'explanation': '应被过滤',
+                'moduleName': '马原',
+                'targetKnowledgePoint': '矛盾的普遍性与特殊性',
+                'similarityReason': 'non-mcq',
+              },
+              {
+                'type': '判断题',
+                'stem': '带多个答案的判断题也不应被强转为多选',
+                'options': [
+                  {'key': 'A', 'text': '正确'},
+                  {'key': 'B', 'text': '错误'},
+                ],
+                'correctAnswers': ['A', 'B'],
+                'explanation': '应被过滤',
+                'moduleName': '马原',
+                'targetKnowledgePoint': '矛盾的普遍性与特殊性',
+                'similarityReason': 'non-mcq',
+              },
+              {
+                'type': 'single',
+                'stem': '合法单选题：矛盾普遍性与特殊性的关系是',
+                'options': [
+                  {'key': 'A', 'text': '共性寓于个性之中'},
+                  {'key': 'B', 'text': '共性脱离个性存在'},
+                ],
+                'correctAnswers': ['A'],
+                'explanation': '合法选择题。',
+                'moduleName': '马原',
+                'targetKnowledgePoint': '矛盾的普遍性与特殊性',
+                'similarityReason': '同考点巩固',
+              },
+            ],
+          });
+        }),
+      );
+
+      final session = await service.generateSimilarQuestions(
+        request:
+            const SimilarQuestionRequest(sourceQuestionIds: ['src_mcq_only']),
+        settings: _makeSettings(),
+      );
+
+      expect(session.candidates, hasLength(1));
+      expect(session.candidates.single.type, QuestionType.single);
+      expect(
+        session.candidates.single.stem,
+        '合法单选题：矛盾普遍性与特殊性的关系是',
+      );
+    });
+
+    test(
+      'accepts single_choice/multiple_choice aliases and infers type only when rawType is empty',
+      () async {
+        final src = _makeQuestion(
+          id: 'src_aliases',
+          knowledgePoints: const ['认识论'],
+        );
+        await questionRepo.insertQuestions([src]);
+
+        final service = buildService(
+          MockClient((_) async {
+            return _chatJsonResponse({
+              'items': [
+                {
+                  'type': 'single_choice',
+                  'stem': '别名单选题',
+                  'options': [
+                    {'key': 'A', 'text': '甲'},
+                    {'key': 'B', 'text': '乙'},
+                  ],
+                  'correctAnswers': ['A'],
+                  'moduleName': '马原',
+                },
+                {
+                  'type': 'multiple_choice',
+                  'stem': '别名多选题',
+                  'options': [
+                    {'key': 'A', 'text': '甲'},
+                    {'key': 'B', 'text': '乙'},
+                  ],
+                  'correctAnswers': ['A', 'B'],
+                  'moduleName': '马原',
+                },
+                {
+                  'type': '',
+                  'stem': '空题型按答案数量推断为多选',
+                  'options': [
+                    {'key': 'A', 'text': '甲'},
+                    {'key': 'B', 'text': '乙'},
+                  ],
+                  'correctAnswers': ['A', 'B'],
+                  'moduleName': '马原',
+                },
+                {
+                  'stem': '缺省题型按答案数量推断为单选',
+                  'options': [
+                    {'key': 'A', 'text': '甲'},
+                    {'key': 'B', 'text': '乙'},
+                  ],
+                  'correctAnswers': ['B'],
+                  'moduleName': '马原',
+                },
+              ],
+            });
+          }),
+        );
+
+        final session = await service.generateSimilarQuestions(
+          request:
+              const SimilarQuestionRequest(sourceQuestionIds: ['src_aliases']),
+          settings: _makeSettings(),
+        );
+
+        expect(
+          session.candidates.map((c) => c.type).toList(),
+          [
+            QuestionType.single,
+            QuestionType.multiple,
+            QuestionType.multiple,
+            QuestionType.single,
+          ],
+        );
+      },
+    );
+
+    test(
+      'clamps and canonicalizes AI-returned knowledge points to anchorKnowledgePoints',
+      () async {
+        final src = _makeQuestion(
+          id: 'src_kp_anchor',
+          knowledgePoints: const ['矛盾的普遍性', 'GDP 核算'],
+        );
+        await questionRepo.insertQuestions([src]);
+
+        final service = buildService(
+          MockClient((_) async {
+            return _chatJsonResponse({
+              'items': [
+                {
+                  'type': 'single',
+                  'stem': '题目1：全为外部或非精确匹配标签',
+                  'options': [
+                    {'key': 'A', 'text': '甲'},
+                    {'key': 'B', 'text': '乙'},
+                  ],
+                  'correctAnswers': ['A'],
+                  'moduleName': '马原',
+                  'targetKnowledgePoint': '外部考纲知识点',
+                  'knowledgePoints': ['外部考纲知识点', '矛盾普遍性'],
+                  'similarityReason': '测试未锚定回退',
+                },
+                {
+                  'type': 'single',
+                  'stem': '题目2：含大小写和多余空格匹配',
+                  'options': [
+                    {'key': 'A', 'text': '甲'},
+                    {'key': 'B', 'text': '乙'},
+                  ],
+                  'correctAnswers': ['A'],
+                  'moduleName': '马原',
+                  'targetKnowledgePoint': '外部考纲知识点',
+                  'knowledgePoints': ['外部考纲知识点', '  gdp  核算 '],
+                  'similarityReason': '测试规范化匹配',
+                },
+                {
+                  'type': 'single',
+                  'stem': '题目3：精确匹配与外部标签混合',
+                  'options': [
+                    {'key': 'A', 'text': '甲'},
+                    {'key': 'B', 'text': '乙'},
+                  ],
+                  'correctAnswers': ['B'],
+                  'moduleName': '马原',
+                  'targetKnowledgePoint': ' 矛盾的特殊性 ',
+                  'knowledgePoints': ['外部考纲知识点', '矛盾的普遍性'],
+                  'similarityReason': '测试混合过滤',
+                },
+              ],
+            });
+          }),
+        );
+
+        final session = await service.generateSimilarQuestions(
+          request: const SimilarQuestionRequest(
+            sourceQuestionIds: ['src_kp_anchor'],
+            targetKnowledgePoints: ['矛盾的普遍性', '矛盾的特殊性', 'GDP 核算'],
+          ),
+          settings: _makeSettings(),
+        );
+
+        const anchors = {'矛盾的普遍性', '矛盾的特殊性', 'GDP 核算'};
+        expect(session.candidates, hasLength(3));
+
+        final c1 = session.candidates[0];
+        expect(c1.targetKnowledgePoint, '矛盾的普遍性');
+        expect(c1.knowledgePoints, ['矛盾的普遍性']);
+
+        final c2 = session.candidates[1];
+        expect(c2.targetKnowledgePoint, 'GDP 核算');
+        expect(c2.knowledgePoints, ['GDP 核算']);
+
+        final c3 = session.candidates[2];
+        expect(c3.targetKnowledgePoint, '矛盾的特殊性');
+        expect(c3.knowledgePoints, ['矛盾的特殊性', '矛盾的普遍性']);
+
+        for (final c in session.candidates) {
+          expect(anchors, contains(c.targetKnowledgePoint));
+          expect(c.knowledgePoints, everyElement(isIn(anchors)));
+        }
+      },
+    );
   });
 
   group('findLocalUnpracticedSimilar', () {

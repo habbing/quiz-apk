@@ -566,30 +566,41 @@ class AiSimilarService {
     if (normalizedAnswers.isEmpty) return null;
 
     final rawType = (raw['type'] ?? '').toString().trim().toLowerCase();
-    final QuestionType type;
-    if (rawType == 'multiple' ||
-        rawType == 'multi' ||
-        rawType.contains('多选') ||
-        normalizedAnswers.length > 1) {
-      type = QuestionType.multiple;
-    } else {
-      type = QuestionType.single;
-    }
+    final type = _parseCandidateType(rawType, normalizedAnswers.length);
+    if (type == null) return null;
 
     final explanation = (raw['explanation'] ?? '').toString().trim();
     final rawModuleName = (raw['moduleName'] ?? raw['module'] ?? '').toString().trim();
     final matchedModule = _matchModuleByName(rawModuleName, modules) ?? fallbackModule;
 
-    var targetKp = (raw['targetKnowledgePoint'] ?? '').toString().trim();
+    final rawTargetKp = (raw['targetKnowledgePoint'] ?? '').toString().trim();
     final parsedKps = _parseKnowledgePoints(raw['knowledgePoints']);
-    if (targetKp.isEmpty) {
-      if (parsedKps.isNotEmpty) {
-        targetKp = parsedKps.first;
-      } else if (anchorKnowledgePoints.isNotEmpty) {
-        targetKp = anchorKnowledgePoints.first;
+    final String targetKp;
+    final List<String> knowledgePoints;
+    if (anchorKnowledgePoints.isNotEmpty) {
+      final canonicalByNorm = <String, String>{};
+      for (final anchor in anchorKnowledgePoints) {
+        final trimmed = anchor.trim();
+        final norm = _normalizeKp(trimmed);
+        if (norm.isNotEmpty) {
+          canonicalByNorm.putIfAbsent(norm, () => trimmed);
+        }
       }
+      final anchoredTarget = canonicalByNorm[_normalizeKp(rawTargetKp)];
+      final anchoredKps = _dedupePreserveOrder([
+        for (final kp in parsedKps) ?canonicalByNorm[_normalizeKp(kp)],
+      ]);
+      targetKp = anchoredTarget ??
+          (anchoredKps.isNotEmpty
+              ? anchoredKps.first
+              : anchorKnowledgePoints.first);
+      knowledgePoints = _mergeKnowledgePoints(anchoredKps, targetKp);
+    } else {
+      targetKp = rawTargetKp.isNotEmpty
+          ? rawTargetKp
+          : (parsedKps.isNotEmpty ? parsedKps.first : '');
+      knowledgePoints = _mergeKnowledgePoints(parsedKps, targetKp);
     }
-    final knowledgePoints = _mergeKnowledgePoints(parsedKps, targetKp);
     final similarityReason = (raw['similarityReason'] ?? '').toString().trim();
 
     return SimilarCandidate(
@@ -608,6 +619,38 @@ class AiSimilarService {
       knowledgePoints: List<String>.unmodifiable(knowledgePoints),
       selected: true,
     );
+  }
+
+  static const Set<String> _singleTypeAliases = {
+    'single',
+    'single_choice',
+    '单选',
+    '单选题',
+    '单项选择',
+    '单项选择题',
+  };
+
+  static const Set<String> _multipleTypeAliases = {
+    'multiple',
+    'multi',
+    'multiple_choice',
+    '多选',
+    '多选题',
+    '多项选择',
+    '多项选择题',
+  };
+
+  QuestionType? _parseCandidateType(String rawType, int answerCount) {
+    if (rawType.isEmpty) {
+      return answerCount > 1 ? QuestionType.multiple : QuestionType.single;
+    }
+    if (_multipleTypeAliases.contains(rawType)) {
+      return QuestionType.multiple;
+    }
+    if (_singleTypeAliases.contains(rawType)) {
+      return answerCount > 1 ? QuestionType.multiple : QuestionType.single;
+    }
+    return null;
   }
 
   List<QuestionOption> _parseOptions(dynamic rawOptions) {
