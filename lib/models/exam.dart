@@ -532,7 +532,7 @@ class ExamPaper {
         title,
         config,
         Object.hashAll(items),
-        Object.hashAll(
+        Object.hashAllUnordered(
           answers.entries.map((e) => Object.hash(e.key, Object.hashAll(e.value))),
         ),
         Object.hashAll(flaggedIds),
@@ -792,7 +792,7 @@ class ExamScoreBreakdown {
         multipleMaxScore,
         Object.hashAll(moduleAccuracies),
         Object.hashAll(knowledgePointAccuracies),
-        Object.hashAll(
+        Object.hashAllUnordered(
           itemResults.entries.map((e) => Object.hash(e.key, e.value)),
         ),
       );

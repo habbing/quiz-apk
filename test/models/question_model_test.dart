@@ -370,4 +370,114 @@ void main() {
     expect(AppSettings.fromJson(s.toJson()), equals(s));
     expect(AppSettings.fromMap(s.toMap()), equals(s));
   });
+
+  test('ExamPaper and ExamScoreBreakdown hashCode is independent of map key insertion order', () {
+    const config = ExamConfig(
+      strategy: ExamSelectionStrategy.all,
+      singleCount: 1,
+      multipleCount: 1,
+      shuffleOptions: false,
+    );
+    const snapshot = ExamItemSnapshot(
+      questionId: 'q1',
+      type: QuestionType.multiple,
+      stem: '下列说法正确的是（）',
+      options: [
+        QuestionOption(key: 'A', text: '甲'),
+        QuestionOption(key: 'B', text: '乙'),
+      ],
+      optionOrder: ['A', 'B'],
+      correctAnswers: ['A', 'B'],
+      explanation: '说明',
+      moduleId: 'm1',
+      moduleName: '马原',
+      knowledgePoints: ['辩证法'],
+      score: 2.0,
+      source: QuestionSource.imported,
+      answerSource: AnswerSource.provided,
+    );
+
+    final answersA = <String, List<String>>{
+      'q1': ['A', 'B'],
+      'q2': ['C'],
+    };
+    final answersB = <String, List<String>>{
+      'q2': ['C'],
+      'q1': ['A', 'B'],
+    };
+    expect(identical(answersA['q1'], answersB['q1']), isFalse);
+    expect(identical(answersA['q2'], answersB['q2']), isFalse);
+
+    final paperA = ExamPaper(
+      id: 'e1',
+      title: '仿真卷',
+      config: config,
+      items: const [snapshot],
+      answers: answersA,
+      flaggedIds: const ['q1'],
+      status: ExamPaperStatus.submitted,
+      totalScore: 2.0,
+      maxScore: 3.0,
+      elapsedSeconds: 42,
+      createdAt: 1000,
+      submittedAt: 1042,
+    );
+    final paperB = ExamPaper(
+      id: 'e1',
+      title: '仿真卷',
+      config: config,
+      items: const [snapshot],
+      answers: answersB,
+      flaggedIds: const ['q1'],
+      status: ExamPaperStatus.submitted,
+      totalScore: 2.0,
+      maxScore: 3.0,
+      elapsedSeconds: 42,
+      createdAt: 1000,
+      submittedAt: 1042,
+    );
+    expect(paperA, equals(paperB));
+    expect(paperA.hashCode, equals(paperB.hashCode));
+
+    final breakdownA = ExamScoreBreakdown(
+      totalScore: 2.0,
+      maxScore: 3.0,
+      totalCount: 2,
+      correctCount: 1,
+      wrongCount: 1,
+      unansweredCount: 0,
+      singleCorrect: 0,
+      singleTotal: 1,
+      singleScore: 0.0,
+      singleMaxScore: 1.0,
+      multipleCorrect: 1,
+      multipleTotal: 1,
+      multipleScore: 2.0,
+      multipleMaxScore: 2.0,
+      moduleAccuracies: const [],
+      knowledgePointAccuracies: const [],
+      itemResults: {'q1': true, 'q2': false},
+    );
+    final breakdownB = ExamScoreBreakdown(
+      totalScore: 2.0,
+      maxScore: 3.0,
+      totalCount: 2,
+      correctCount: 1,
+      wrongCount: 1,
+      unansweredCount: 0,
+      singleCorrect: 0,
+      singleTotal: 1,
+      singleScore: 0.0,
+      singleMaxScore: 1.0,
+      multipleCorrect: 1,
+      multipleTotal: 1,
+      multipleScore: 2.0,
+      multipleMaxScore: 2.0,
+      moduleAccuracies: const [],
+      knowledgePointAccuracies: const [],
+      itemResults: {'q2': false, 'q1': true},
+    );
+    expect(breakdownA, equals(breakdownB));
+    expect(breakdownA.hashCode, equals(breakdownB.hashCode));
+  });
 }
