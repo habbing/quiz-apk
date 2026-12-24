@@ -9,6 +9,7 @@ import '../../models/question.dart';
 import '../../services/openai_compat_client.dart';
 import '../../state/app_controller.dart';
 import '../theme.dart';
+import 'similar_studio_screen.dart';
 
 /// Callback invoked when the user asks to open AI Similar Question Studio for
 /// a set of wrong question IDs.
@@ -267,7 +268,15 @@ class _ExamResultScreenState extends State<ExamResultScreen> {
       callback(context, List<String>.unmodifiable(_wrongQuestionIds));
       return;
     }
-    _showSnack('「AI 同类题工作室」将在后续版本接入，已选定 ${_wrongQuestionIds.length} 道错题');
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SimilarStudioScreen(
+          controller: widget.controller,
+          initialMistakeQuestionIds:
+              List<String>.unmodifiable(_wrongQuestionIds),
+        ),
+      ),
+    );
   }
 
   void _showSnack(String message) {

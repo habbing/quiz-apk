@@ -3,10 +3,12 @@ import 'package:material_ui/material_ui.dart';
 import '../state/app_controller.dart';
 import 'screens/bank_screen.dart';
 import 'screens/exam_result_screen.dart';
+import 'screens/mistakes_screen.dart';
 import 'screens/quiz_home_screen.dart';
+import 'screens/settings_screen.dart';
 
 /// Root 4-tab shell (`刷题`, `题库`, `错题本`, `设置`) with replaceable tab
-/// builders so Task 9 can wire real mistake and settings screens.
+/// builders for testing overrides.
 class HomeShell extends StatefulWidget {
   const HomeShell({
     super.key,
@@ -43,7 +45,7 @@ class _HomeShellState extends State<HomeShell> {
     setState(() {
       _selectedIndex = index;
     });
-    if (index == 0) {
+    if (index == 0 || index == 2) {
       widget.controller.refreshDashboard();
     }
   }
@@ -58,17 +60,12 @@ class _HomeShellState extends State<HomeShell> {
       widget.bankTabBuilder?.call(context) ??
           BankScreen(controller: widget.controller),
       widget.mistakesTabBuilder?.call(context) ??
-          const _PlaceholderTabScreen(
-            title: '错题本',
-            icon: Icons.menu_book_outlined,
-            message: '错题筛选、笔记与 AI 同类题工作室即将上线。',
+          MistakesScreen(
+            controller: widget.controller,
+            onOpenSimilarStudio: widget.onOpenSimilarStudio,
           ),
       widget.settingsTabBuilder?.call(context) ??
-          const _PlaceholderTabScreen(
-            title: '设置',
-            icon: Icons.settings_outlined,
-            message: 'AI 接口配置、判分偏好与备份恢复即将上线。',
-          ),
+          SettingsScreen(controller: widget.controller),
     ];
 
     return Scaffold(
@@ -107,51 +104,6 @@ class _HomeShellState extends State<HomeShell> {
             label: '设置',
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _PlaceholderTabScreen extends StatelessWidget {
-  const _PlaceholderTabScreen({
-    required this.title,
-    required this.icon,
-    required this.message,
-  });
-
-  final String title;
-  final IconData icon;
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 48, color: scheme.onSurfaceVariant),
-              const SizedBox(height: 12),
-              Text(
-                title,
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                message,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: scheme.onSurfaceVariant),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
