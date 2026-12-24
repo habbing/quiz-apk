@@ -217,12 +217,33 @@ class BackupService {
       }
 
       // Merge mode: ignore conflicts and never overwrite existing records/settings.
+      // Build a backup-module-id -> local-module-id map keyed by module name so
+      // questions targeting a same-name module aren't orphaned when UNIQUE(name)
+      // skips the backup module row.
+      final existingModuleRows = await txn.query(
+        DatabaseHelper.tableModules,
+        columns: const ['id', 'name'],
+      );
+      final localModuleIdByName = <String, String>{
+        for (final r in existingModuleRows)
+          r['name'] as String: r['id'] as String,
+      };
+      final moduleIdMap = <String, String>{};
       for (final m in modules) {
-        await txn.insert(
+        final existingId = localModuleIdByName[m.name];
+        if (existingId != null) {
+          moduleIdMap[m.id] = existingId;
+          continue;
+        }
+        final rowId = await txn.insert(
           DatabaseHelper.tableModules,
           m.toMap(),
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
+        if (rowId > 0) {
+          localModuleIdByName[m.name] = m.id;
+          moduleIdMap[m.id] = m.id;
+        }
       }
       for (final p in packs) {
         await txn.insert(
@@ -234,9 +255,13 @@ class BackupService {
 
       var insertedQuestions = 0;
       for (final q in questions) {
+        final mappedModuleId = moduleIdMap[q.moduleId] ?? q.moduleId;
+        final questionToInsert = mappedModuleId == q.moduleId
+            ? q
+            : q.copyWith(moduleId: mappedModuleId);
         final rowId = await txn.insert(
           DatabaseHelper.tableQuestions,
-          q.toMap(),
+          questionToInsert.toMap(),
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
         if (rowId > 0) insertedQuestions++;

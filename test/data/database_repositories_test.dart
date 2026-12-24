@@ -860,4 +860,227 @@ void main() {
     );
     expect(await questionRepo.countFormalBankQuestions(), 2);
   });
+
+  test(
+      'BackupService merge restore remaps same-name modules, counts new inserts, and skips orphaned mistakes',
+      () async {
+    final localMod = await questionRepo.addModule('地方政治');
+    const localPack = QuestionPack(
+      id: 'pack_local',
+      name: '本地包',
+      sourceType: 'import',
+      createdAt: 100,
+    );
+    await questionRepo.createPack(localPack);
+
+    final qExisting = _makeQuestion(
+      id: 'q_existing',
+      packId: localPack.id,
+      moduleId: localMod.id,
+      stem: '本地已有题',
+      createdAt: 100,
+      updatedAt: 100,
+    );
+    await questionRepo.insertQuestions([qExisting]);
+
+    const mExisting = MistakeRecord(
+      questionId: 'q_existing',
+      wrongCount: 1,
+      correctStreak: 0,
+      lastWrongChoices: ['B'],
+      status: MistakeStatus.active,
+      note: '本地笔记',
+      aiDeepAnalysis: '',
+      firstWrongAt: 100,
+      lastWrongAt: 100,
+    );
+    await mistakeRepo.upsertRecord(mExisting);
+
+    final eExisting = ExamPaper(
+      id: 'exam_existing',
+      title: '本地已有试卷',
+      config: const ExamConfig(singleCount: 1, multipleCount: 0),
+      items: [_snapshotFrom(qExisting, '地方政治')],
+      answers: const {'q_existing': ['B']},
+      flaggedIds: const [],
+      status: ExamPaperStatus.submitted,
+      totalScore: 0.0,
+      maxScore: 1.0,
+      elapsedSeconds: 30,
+      createdAt: 100,
+      submittedAt: 130,
+    );
+    await examRepo.savePaper(eExisting);
+
+    // Backup contains:
+    // - a custom module with the same name ('地方政治') but a different id
+    // - a genuinely new custom module ('新增模块')
+    // - new questions placed before a conflicting question id to verify
+    //   ConflictAlgorithm.ignore returns 0 (not the prior rowid) on conflict
+    // - a new exam plus a conflicting exam id
+    // - a new valid mistake, a conflicting mistake, and an orphaned mistake
+    final backupSameNameMod = const PoliticsModule(
+      id: 'mod_backup_same_name',
+      name: '地方政治',
+      sortOrder: 10,
+      isBuiltin: false,
+    );
+    final backupNewMod = const PoliticsModule(
+      id: 'mod_backup_new',
+      name: '新增模块',
+      sortOrder: 11,
+      isBuiltin: false,
+    );
+    const backupNewPack = QuestionPack(
+      id: 'pack_new',
+      name: '备份新包',
+      sourceType: 'import',
+      createdAt: 200,
+    );
+    final qNewSameName = _makeQuestion(
+      id: 'q_new_same_name',
+      packId: backupNewPack.id,
+      moduleId: backupSameNameMod.id,
+      stem: '同名模块新题',
+      createdAt: 200,
+      updatedAt: 200,
+    );
+    final qNewFreshMod = _makeQuestion(
+      id: 'q_new_fresh',
+      packId: backupNewPack.id,
+      moduleId: backupNewMod.id,
+      stem: '新模块新题',
+      createdAt: 210,
+      updatedAt: 210,
+    );
+    final qExistingConflict = _makeQuestion(
+      id: 'q_existing',
+      packId: localPack.id,
+      moduleId: backupSameNameMod.id,
+      stem: '备份冲突题干不应覆盖',
+      createdAt: 220,
+      updatedAt: 220,
+    );
+    final eNew = ExamPaper(
+      id: 'exam_new',
+      title: '备份新试卷',
+      config: const ExamConfig(singleCount: 1, multipleCount: 0),
+      items: [_snapshotFrom(qNewSameName, '地方政治')],
+      answers: const {'q_new_same_name': ['A']},
+      flaggedIds: const [],
+      status: ExamPaperStatus.submitted,
+      totalScore: 1.0,
+      maxScore: 1.0,
+      elapsedSeconds: 20,
+      createdAt: 230,
+      submittedAt: 250,
+    );
+    final eExistingConflict = ExamPaper(
+      id: 'exam_existing',
+      title: '备份冲突试卷不应覆盖',
+      config: const ExamConfig(singleCount: 1, multipleCount: 0),
+      items: [_snapshotFrom(qExisting, '地方政治')],
+      answers: const {'q_existing': ['A']},
+      flaggedIds: const [],
+      status: ExamPaperStatus.submitted,
+      totalScore: 1.0,
+      maxScore: 1.0,
+      elapsedSeconds: 10,
+      createdAt: 240,
+      submittedAt: 250,
+    );
+    const mNew = MistakeRecord(
+      questionId: 'q_new_same_name',
+      wrongCount: 2,
+      correctStreak: 0,
+      lastWrongChoices: ['C'],
+      status: MistakeStatus.active,
+      note: '合并新错题笔记',
+      aiDeepAnalysis: '',
+      firstWrongAt: 260,
+      lastWrongAt: 270,
+    );
+    const mExistingConflict = MistakeRecord(
+      questionId: 'q_existing',
+      wrongCount: 99,
+      correctStreak: 5,
+      lastWrongChoices: ['D'],
+      status: MistakeStatus.mastered,
+      note: '不应覆盖本地错题',
+      aiDeepAnalysis: '',
+      firstWrongAt: 280,
+      lastWrongAt: 290,
+    );
+    const mOrphan = MistakeRecord(
+      questionId: 'q_missing_orphan',
+      wrongCount: 3,
+      correctStreak: 0,
+      lastWrongChoices: ['B'],
+      status: MistakeStatus.active,
+      note: '孤立错题',
+      aiDeepAnalysis: '',
+      firstWrongAt: 300,
+      lastWrongAt: 310,
+    );
+
+    final backupJson = jsonEncode({
+      'schemaVersion': BackupService.backupSchemaVersion,
+      'exportedAt': 999,
+      'modules': [backupSameNameMod.toJson(), backupNewMod.toJson()],
+      'questionPacks': [localPack.toJson(), backupNewPack.toJson()],
+      'questions': [
+        qNewSameName.toJson(),
+        qNewFreshMod.toJson(),
+        qExistingConflict.toJson(),
+      ],
+      'examPapers': [eNew.toJson(), eExistingConflict.toJson()],
+      'mistakeRecords': [
+        mNew.toJson(),
+        mExistingConflict.toJson(),
+        mOrphan.toJson(),
+      ],
+    });
+
+    final merged =
+        await backupService.restoreFromJson(backupJson, overwrite: false);
+    expect(merged, (questions: 2, mistakes: 1, exams: 1));
+
+    final modules = await questionRepo.getModules();
+    final sameNameModules =
+        modules.where((m) => m.name == '地方政治').toList();
+    expect(sameNameModules.length, 1);
+    expect(sameNameModules.single.id, localMod.id);
+    expect(modules.any((m) => m.id == backupNewMod.id && m.name == '新增模块'),
+        isTrue);
+
+    final remapped = await questionRepo.getQuestionById('q_new_same_name');
+    expect(remapped, isNotNull);
+    expect(remapped!.moduleId, localMod.id);
+    expect(
+      (await questionRepo.queryQuestions(moduleId: localMod.id))
+          .map((q) => q.id)
+          .toSet(),
+      {'q_existing', 'q_new_same_name'},
+    );
+    expect(
+      (await questionRepo.queryQuestions(moduleId: backupNewMod.id))
+          .map((q) => q.id)
+          .toList(),
+      ['q_new_fresh'],
+    );
+    expect(
+      await questionRepo.queryQuestions(moduleId: backupSameNameMod.id),
+      isEmpty,
+    );
+    expect((await questionRepo.getQuestionById('q_existing'))!.stem, '本地已有题');
+
+    expect(await mistakeRepo.getByQuestionId('q_new_same_name'), mNew);
+    expect(await mistakeRepo.getByQuestionId('q_existing'), mExisting);
+    expect(await mistakeRepo.getByQuestionId('q_missing_orphan'), isNull);
+    final rawMistakes = await db.query(DatabaseHelper.tableMistakeRecords);
+    expect(rawMistakes.length, 2);
+
+    expect(await examRepo.getPaperById('exam_new'), eNew);
+    expect(await examRepo.getPaperById('exam_existing'), eExisting);
+  });
 }
