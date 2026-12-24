@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -175,6 +176,113 @@ void main() {
 
     expect(find.text('重做选中错题 (1)'), findsOneWidget);
     expect(find.text('AI 整理类似题 (1)'), findsOneWidget);
+  });
+
+  testWidgets(
+      'MistakesScreen renders sort row and multi-select bar without overflow at 360dp and 1.2x text scale',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.runAsync(() async {
+      await seedQuestion(
+        id: 'q_narrow',
+        stem: '窄屏布局测试题干',
+        kps: const ['矛盾特殊性'],
+      );
+      await seedMistake(qId: 'q_narrow', wrongCount: 2);
+      await controller.refreshDashboard();
+    });
+
+    await tester.pumpWidget(
+      wrap(
+        Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: const TextScaler.linear(1.2),
+            ),
+            child: MistakesScreen(controller: controller),
+          ),
+        ),
+      ),
+    );
+    await pumpUntilFound(tester, find.text('窄屏布局测试题干'));
+    await tester.pumpAndSettle();
+
+    // Activate a filter so the sort row displays the conditional 重置 button.
+    final weakKpChip = find.textContaining('矛盾特殊性 · 错2次');
+    await tester.ensureVisible(weakKpChip);
+    await tester.tap(weakKpChip);
+    await pumpUntilFound(tester, find.text('重置'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('重置'), findsOneWidget);
+
+    // Confirm the sort row is horizontally scrollable and 重置 is reachable.
+    final sortScroll = find.ancestor(
+      of: find.text('排序：'),
+      matching: find.byType(SingleChildScrollView),
+    );
+    expect(sortScroll, findsOneWidget);
+    await tester.ensureVisible(find.text('重置'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // Enter multi-select mode and select the item to reveal bottom bar buttons.
+    await tester.tap(find.text('多选'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('窄屏布局测试题干'));
+    await tester.tap(find.text('窄屏布局测试题干'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final redoLabel = find.text('重做选中错题 (1)');
+    final similarLabel = find.text('AI 整理类似题 (1)');
+    expect(redoLabel, findsOneWidget);
+    expect(similarLabel, findsOneWidget);
+
+    final redoParagraph = tester.renderObject<RenderParagraph>(redoLabel);
+    final similarParagraph = tester.renderObject<RenderParagraph>(similarLabel);
+    expect(redoParagraph.didExceedMaxLines, isFalse);
+    expect(
+      redoParagraph
+          .getBoxesForSelection(
+            const TextSelection(
+              baseOffset: 0,
+              extentOffset: '重做选中错题 (1)'.length,
+            ),
+          )
+          .map((box) => box.top)
+          .toSet()
+          .length,
+      1,
+    );
+    expect(similarParagraph.didExceedMaxLines, isFalse);
+    expect(
+      similarParagraph
+          .getBoxesForSelection(
+            const TextSelection(
+              baseOffset: 0,
+              extentOffset: 'AI 整理类似题 (1)'.length,
+            ),
+          )
+          .map((box) => box.top)
+          .toSet()
+          .length,
+      1,
+    );
+
+    // Verify neither action button expands vertically beyond single-line height.
+    final redoButtonSize = tester.getSize(
+      find.ancestor(of: redoLabel, matching: find.bySubtype<OutlinedButton>()),
+    );
+    final similarButtonSize = tester.getSize(
+      find.ancestor(of: similarLabel, matching: find.bySubtype<FilledButton>()),
+    );
+    expect(redoButtonSize.height, lessThanOrEqualTo(48.5));
+    expect(similarButtonSize.height, lessThanOrEqualTo(48.5));
   });
 
   testWidgets('MistakeDetailScreen preserves concurrent note edit when AI deep analysis completes and promotes AI临时题',

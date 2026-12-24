@@ -569,51 +569,56 @@ class _MistakesScreenState extends State<MistakesScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                Text(
-                  '排序：',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                ChoiceChip(
-                  visualDensity: VisualDensity.compact,
-                  label: const Text('最近出错'),
-                  selected: _sortOrder == MistakeSortOrder.lastWrongAtDesc,
-                  onSelected: (_) {
-                    if (_sortOrder == MistakeSortOrder.lastWrongAtDesc) return;
-                    setState(
-                      () => _sortOrder = MistakeSortOrder.lastWrongAtDesc,
-                    );
-                    _loadMistakes();
-                  },
-                ),
-                const SizedBox(width: 8),
-                ChoiceChip(
-                  visualDensity: VisualDensity.compact,
-                  label: const Text('出错次数降序'),
-                  selected: _sortOrder == MistakeSortOrder.wrongCountDesc,
-                  onSelected: (_) {
-                    if (_sortOrder == MistakeSortOrder.wrongCountDesc) return;
-                    setState(
-                      () => _sortOrder = MistakeSortOrder.wrongCountDesc,
-                    );
-                    _loadMistakes();
-                  },
-                ),
-                const Spacer(),
-                if (_hasActiveFilters)
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size(0, 32),
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  Text(
+                    '排序：',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: scheme.onSurfaceVariant,
                     ),
-                    onPressed: _resetFilters,
-                    child: const Text('重置', style: TextStyle(fontSize: 12.5)),
                   ),
-              ],
+                  ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    label: const Text('最近出错'),
+                    selected: _sortOrder == MistakeSortOrder.lastWrongAtDesc,
+                    onSelected: (_) {
+                      if (_sortOrder == MistakeSortOrder.lastWrongAtDesc) {
+                        return;
+                      }
+                      setState(
+                        () => _sortOrder = MistakeSortOrder.lastWrongAtDesc,
+                      );
+                      _loadMistakes();
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    label: const Text('出错次数降序'),
+                    selected: _sortOrder == MistakeSortOrder.wrongCountDesc,
+                    onSelected: (_) {
+                      if (_sortOrder == MistakeSortOrder.wrongCountDesc) return;
+                      setState(
+                        () => _sortOrder = MistakeSortOrder.wrongCountDesc,
+                      );
+                      _loadMistakes();
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  if (_hasActiveFilters)
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(0, 32),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      onPressed: _resetFilters,
+                      child: const Text('重置', style: TextStyle(fontSize: 12.5)),
+                    ),
+                ],
+              ),
             ),
             const SizedBox(height: 10),
             if (_isLoading)
@@ -667,6 +672,16 @@ class _MistakesScreenState extends State<MistakesScreen> {
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 12,
+                          ),
+                          textStyle: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                         onPressed: (_selectedIds.isEmpty || _isStartingRedo)
                             ? null
                             : _redoSelectedMistakes,
@@ -680,17 +695,41 @@ class _MistakesScreenState extends State<MistakesScreen> {
                                 ),
                               )
                             : const Icon(Icons.replay_outlined, size: 18),
-                        label: Text('重做选中错题 (${_selectedIds.length})'),
+                        label: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            '重做选中错题 (${_selectedIds.length})',
+                            maxLines: 1,
+                            softWrap: false,
+                          ),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 12,
+                          ),
+                          textStyle: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                         onPressed: _selectedIds.isEmpty
                             ? null
                             : _openSimilarForSelected,
                         icon: const Icon(Icons.auto_awesome_outlined, size: 18),
-                        label: Text('AI 整理类似题 (${_selectedIds.length})'),
+                        label: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            'AI 整理类似题 (${_selectedIds.length})',
+                            maxLines: 1,
+                            softWrap: false,
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -953,42 +992,57 @@ class _MistakeListCard extends StatelessWidget {
                       ),
                     ],
                     const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Text(
-                          '上次错选：$wrongText',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: semantics.wrong,
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  '上次错选：$wrongText',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: semantics.wrong,
+                                  ),
+                                ),
+                              ),
+                              if (record.note.trim().isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                Icon(
+                                  Icons.sticky_note_2_outlined,
+                                  size: 14,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ],
+                              if (record.aiDeepAnalysis.trim().isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                Icon(
+                                  Icons.psychology_outlined,
+                                  size: 14,
+                                  color: semantics.multipleChoice,
+                                ),
+                              ],
+                            ],
                           ),
-                        ),
-                        if (record.note.trim().isNotEmpty) ...[
-                          const SizedBox(width: 8),
-                          Icon(
-                            Icons.sticky_note_2_outlined,
-                            size: 14,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ],
-                        if (record.aiDeepAnalysis.trim().isNotEmpty) ...[
-                          const SizedBox(width: 6),
-                          Icon(
-                            Icons.psychology_outlined,
-                            size: 14,
-                            color: semantics.multipleChoice,
-                          ),
-                        ],
-                        const Spacer(),
-                        if (record.lastWrongAt > 0)
-                          Text(
-                            formatExamTimestamp(record.lastWrongAt),
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: scheme.onSurfaceVariant,
+                          if (record.lastWrongAt > 0)
+                            Text(
+                              formatExamTimestamp(record.lastWrongAt),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: scheme.onSurfaceVariant,
+                              ),
                             ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ],
                 ),
