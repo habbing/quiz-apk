@@ -361,10 +361,21 @@ class ExamEngine {
   /// - Active mistake answered correctly -> `correctStreak + 1`; transitions
   ///   to [MistakeStatus.mastered] when `autoMasterThreshold > 0` and
   ///   `correctStreak >= autoMasterThreshold`.
+  ///
+  /// Throws [StateError] if [paper] (or its persisted record) is already
+  /// submitted.
   Future<ExamSubmissionResult> submitExam({
     required ExamPaper paper,
     required AppSettings settings,
   }) async {
+    if (paper.status == ExamPaperStatus.submitted) {
+      throw StateError('该试卷已交卷，请勿重复提交');
+    }
+    final persisted = await examRepo.getPaperById(paper.id);
+    if (persisted?.status == ExamPaperStatus.submitted) {
+      throw StateError('该试卷已交卷，请勿重复提交');
+    }
+
     final breakdown = gradeSnapshots(paper);
     final normalizedAnswers = <String, List<String>>{};
     for (final entry in paper.answers.entries) {

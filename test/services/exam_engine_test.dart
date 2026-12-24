@@ -579,6 +579,118 @@ void main() {
       expect(res.newlyMasteredQuestionIds, isEmpty);
       expect(await mistakeRepo.getByQuestionId('q_ok'), isNull);
     });
+
+    test('double-submit with original in_progress paper throws StateError and leaves state unchanged', () async {
+      final qWrong = _makeQuestion(
+        id: 'q_dup_wrong',
+        type: QuestionType.single,
+        correctAnswers: const ['A'],
+      );
+      final qStreak = _makeQuestion(
+        id: 'q_dup_streak',
+        type: QuestionType.single,
+        correctAnswers: const ['A'],
+      );
+      await questionRepo.insertQuestions([qWrong, qStreak]);
+
+      final settings = AppSettings.defaults().copyWith(autoMasterThreshold: 2);
+
+      // Seed q_dup_streak as an active mistake (wrongCount=1, correctStreak=0).
+      final seedPaper = await engine.createPaperFromQuestions(
+        title: '前置错题',
+        questions: [qStreak],
+        settings: settings,
+      );
+      await engine.submitExam(
+        paper: seedPaper.copyWith(answers: {'q_dup_streak': ['B']}),
+        settings: settings,
+      );
+
+      final inProgressPaper = (await engine.createPaperFromQuestions(
+        title: '防重复提交卷',
+        questions: [qWrong, qStreak],
+        settings: settings,
+      ))
+          .copyWith(
+        answers: {
+          'q_dup_wrong': ['B'],
+          'q_dup_streak': ['A'],
+        },
+      );
+      expect(inProgressPaper.status, ExamPaperStatus.inProgress);
+
+      final firstResult = await engine.submitExam(
+        paper: inProgressPaper,
+        settings: settings,
+      );
+      final firstSubmittedAt = firstResult.submittedPaper.submittedAt;
+
+      await expectLater(
+        () => engine.submitExam(
+          paper: inProgressPaper,
+          settings: settings,
+        ),
+        throwsStateError,
+      );
+
+      final persistedPaper = await examRepo.getPaperById(inProgressPaper.id);
+      expect(persistedPaper?.submittedAt, firstSubmittedAt);
+
+      final wrongRecord = await mistakeRepo.getByQuestionId('q_dup_wrong');
+      expect(wrongRecord?.wrongCount, 1);
+      expect(wrongRecord?.correctStreak, 0);
+      expect(wrongRecord?.status, MistakeStatus.active);
+
+      final streakRecord = await mistakeRepo.getByQuestionId('q_dup_streak');
+      expect(streakRecord?.wrongCount, 1);
+      expect(streakRecord?.correctStreak, 1);
+      expect(streakRecord?.status, MistakeStatus.active);
+    });
+
+    test('submitExam with an already-submitted ExamPaper instance throws StateError', () async {
+      final q = _makeQuestion(id: 'q_already_sub', type: QuestionType.single);
+      await questionRepo.insertQuestions([q]);
+
+      final settings = AppSettings.defaults();
+      final paper = (await engine.createPaperFromQuestions(
+        title: '已交卷实例',
+        questions: [q],
+        settings: settings,
+      ))
+          .copyWith(answers: {'q_already_sub': ['B']});
+
+      // Unpersisted paper marked as submitted should still be rejected.
+      await expectLater(
+        () => engine.submitExam(
+          paper: paper.copyWith(status: ExamPaperStatus.submitted),
+          settings: settings,
+        ),
+        throwsStateError,
+      );
+      expect(await examRepo.getPaperById(paper.id), isNull);
+      expect(await mistakeRepo.getByQuestionId('q_already_sub'), isNull);
+
+      // Persisted submittedPaper instance returned from first submit is also rejected.
+      final firstResult = await engine.submitExam(
+        paper: paper,
+        settings: settings,
+      );
+      await expectLater(
+        () => engine.submitExam(
+          paper: firstResult.submittedPaper,
+          settings: settings,
+        ),
+        throwsStateError,
+      );
+      expect(
+        (await mistakeRepo.getByQuestionId('q_already_sub'))?.wrongCount,
+        1,
+      );
+      expect(
+        (await examRepo.getPaperById(paper.id))?.submittedAt,
+        firstResult.submittedPaper.submittedAt,
+      );
+    });
   });
 
   group('historical immutability', () {
