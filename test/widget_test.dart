@@ -108,23 +108,29 @@ void main() {
     expect(find.text('针对本次错题，AI 整理类似题'), findsOneWidget);
   });
 
-  testWidgets('HomeShell switches cleanly across placeholder tabs',
+  testWidgets('HomeShell switches cleanly across all four tabs',
       (WidgetTester tester) async {
     await tester.pumpWidget(PoliticsQuizApp(controller: controller));
+    await pumpUntilFound(tester, find.text('正式题库总量'));
     await tester.pumpAndSettle();
 
     final navBar = find.byType(NavigationBar);
 
     await tester.tap(find.descendant(of: navBar, matching: find.text('题库')));
+    await pumpUntilFound(tester, find.text('题库管理'));
     await tester.pumpAndSettle();
     expect(find.text('题库管理'), findsWidgets);
 
     await tester.tap(find.descendant(of: navBar, matching: find.text('错题本')));
+    await pumpUntilFound(tester, find.text('待攻克'));
     await tester.pumpAndSettle();
-    expect(find.text('错题筛选、笔记与 AI 同类题工作室即将上线。'), findsOneWidget);
+    expect(find.text('待攻克'), findsWidgets);
+    expect(find.text('已掌握'), findsWidgets);
 
     await tester.tap(find.descendant(of: navBar, matching: find.text('设置')));
+    await pumpUntilFound(tester, find.text('AI 接口配置（OpenAI 兼容）'));
     await tester.pumpAndSettle();
-    expect(find.text('AI 接口配置、判分偏好与备份恢复即将上线。'), findsOneWidget);
+    expect(find.text('AI 接口配置（OpenAI 兼容）'), findsOneWidget);
+    expect(find.text('测试连接'), findsOneWidget);
   });
 }
