@@ -140,8 +140,12 @@ class LocalQuestionParser {
   );
 
   static final RegExp _numberedQuestionStartPattern = RegExp(
-    r'^\s*(?:(?:第\s*)?(\d{1,4})\s*(?:题\s*)?(?:[.、．)）:：](?![0-9])|\s+(?=[（(\[【\u4e00-\u9fff]))'
-    r'|[（(]\s*(\d{1,4})\s*[）)])\s*',
+    r'^\s*(?:'
+    r'第\s*(\d{1,4})\s*(?:题\s*)?(?:[.、．)）:：](?![0-9])|\s+(?=[（(\[【\u4e00-\u9fff]))'
+    r'|(\d{1,4})\s*(?:题\s*)?[.、．)）:：](?![0-9])'
+    r'|(\d{1,3})\s+(?!(?:年|月|日|号|周年|届|大|世纪|年代))(?=[（(\[【\u4e00-\u9fff])'
+    r'|[（(]\s*(\d{1,4})\s*[）)]'
+    r')\s*',
   );
 
   static final RegExp _leadingTypeTagPattern = RegExp(
@@ -159,7 +163,8 @@ class LocalQuestionParser {
   static final RegExp _answerEntryPattern = RegExp(
     r'[（(]?(\d{1,4})[)）]?\s*(?:[.、．:：]|\s+(?=(?:answer|ans|答案|[A-HＡ-Ｈ])))?\s*'
     r'(?:(?:【(?:参考|标准|正确)?答案】|(?:参考|标准|正确)?答案|correct[_\s-]*answers?|answers?|ans)\s*[:：=]?\s*)?'
-    r'([A-HＡ-Ｈa-hａ-ｈ](?:[\s,，、/／]*[A-HＡ-Ｈa-hａ-ｈ])*(?![A-Za-z0-9]))',
+    r'([A-HＡ-Ｈa-hａ-ｈ](?:[\s,，、/／]*[A-HＡ-Ｈa-hａ-ｈ])*)'
+    r'(?=$|[\s\u3000,，;；、。.．:：()（）\[\]【】/／\-—]|(?:【(?:答案)?解析】|\[(?:答案)?解析\]|(?:答案)?解析\s*[:：]))',
     caseSensitive: false,
   );
 
@@ -271,6 +276,7 @@ class LocalQuestionParser {
           _answerEntryPattern.matchAsPrefix(firstContentLine.trimLeft()) != null;
 
       if ((startsWithSection || startsWithAnswerEntry) &&
+          !_hasSubsequentQuestionBlock(restLines) &&
           _parseAnswerKey(candidateTail).isNotEmpty) {
         return (
           bodyText: lines.sublist(0, i).join('\n'),
@@ -279,6 +285,87 @@ class LocalQuestionParser {
       }
     }
     return (bodyText: text, answerKeyText: '');
+  }
+
+  bool _hasSubsequentQuestionBlock(List<String> lines) {
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      final trimmed = line.trim();
+      if (trimmed.isEmpty) continue;
+      final normalized = normalizeFullWidthAscii(line);
+      final qMatch = _numberedQuestionStartPattern.firstMatch(normalized);
+      if (qMatch == null) continue;
+      if (_isPureAnswerKeyLine(trimmed)) continue;
+      if (_hasUpcomingSequentialOptions(
+        lines,
+        startIndex: i,
+        stripLeadingEnd: qMatch.end,
+      )) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _isPureAnswerKeyLine(String line) {
+    final normalized = normalizeFullWidthAscii(line.trim());
+    final first = _answerEntryPattern.matchAsPrefix(normalized);
+    if (first == null) return false;
+    final afterFirst = normalized.substring(first.end).trim();
+    if (afterFirst.isEmpty || _explanationPrefixPattern.hasMatch(afterFirst)) {
+      return true;
+    }
+    var cursor = 0;
+    while (cursor < normalized.length) {
+      while (cursor < normalized.length &&
+          RegExp(r'[\s;,；，、。.]').hasMatch(normalized[cursor])) {
+        cursor++;
+      }
+      if (cursor >= normalized.length) return true;
+      final next = _answerEntryPattern.matchAsPrefix(
+        normalized.substring(cursor),
+      );
+      if (next == null) return false;
+      cursor += next.end;
+    }
+    return true;
+  }
+
+  bool _hasUpcomingSequentialOptions(
+    List<String> lines, {
+    required int startIndex,
+    int stripLeadingEnd = 0,
+  }) {
+    int? lastKeyCode;
+    var optionCount = 0;
+
+    for (var i = startIndex; i < lines.length; i++) {
+      final rawLine = i == startIndex && stripLeadingEnd > 0
+          ? lines[i].substring(stripLeadingEnd)
+          : lines[i];
+      final trimmed = rawLine.trim();
+      if (trimmed.isEmpty) continue;
+
+      if (i > startIndex) {
+        if (_detectSectionType(trimmed) != null) break;
+        if (_numberedQuestionStartPattern
+            .hasMatch(normalizeFullWidthAscii(rawLine))) {
+          break;
+        }
+      }
+
+      final markers = _inlineOptionMarkerPattern.allMatches(rawLine).toList();
+      final selected = _selectSequentialMarkers(
+        markers,
+        afterCode: lastKeyCode,
+      );
+      if (selected.isNotEmpty) {
+        optionCount += selected.length;
+        lastKeyCode = normalizeOptionKey(selected.last.group(1)!).codeUnitAt(0);
+        if (optionCount >= 2) return true;
+      }
+    }
+    return false;
   }
 
   _AnswerKeyIndex _parseAnswerKey(String text) {
@@ -357,10 +444,13 @@ class LocalQuestionParser {
 
   List<_RawQuestionBlock> _splitQuestionBlocks(String bodyText) {
     final blocks = <_RawQuestionBlock>[];
+    final lines = bodyText.split('\n');
     QuestionType? currentSectionType;
     _RawQuestionBlock? current;
+    var inExplanation = false;
 
-    for (final line in bodyText.split('\n')) {
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
       final trimmed = line.trim();
       if (trimmed.isEmpty) {
         if (current != null) current.lines.add('');
@@ -377,16 +467,31 @@ class LocalQuestionParser {
           blocks.add(current);
           current = null;
         }
+        inExplanation = false;
         continue;
       }
 
       final normalizedLeading = normalizeFullWidthAscii(line);
       final qMatch = _numberedQuestionStartPattern.firstMatch(normalizedLeading);
       if (qMatch != null) {
+        final keepInExplanation = current != null &&
+            inExplanation &&
+            !_hasUpcomingSequentialOptions(
+              lines,
+              startIndex: i,
+              stripLeadingEnd: qMatch.end,
+            );
+        if (keepInExplanation) {
+          current.lines.add(line);
+          continue;
+        }
         if (current != null && current.hasContent) {
           blocks.add(current);
         }
-        final numText = qMatch.group(1) ?? qMatch.group(2);
+        final numText = qMatch.group(1) ??
+            qMatch.group(2) ??
+            qMatch.group(3) ??
+            qMatch.group(4);
         final number = int.tryParse(numText ?? '');
         final firstLineContent = line.substring(qMatch.end).trim();
         current = _RawQuestionBlock(
@@ -394,11 +499,16 @@ class LocalQuestionParser {
           sectionType: currentSectionType,
           lines: [if (firstLineContent.isNotEmpty) firstLineContent],
         );
+        inExplanation = false;
         continue;
       }
 
       if (current != null) {
         current.lines.add(line);
+        final segments = _splitInlineMetadata(trimmed);
+        if (segments.tags.isNotEmpty) {
+          inExplanation = segments.tags.last.field == _MetadataField.explanation;
+        }
       }
     }
 

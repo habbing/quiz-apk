@@ -218,4 +218,62 @@ B. 已经进入社会主义初级阶段
     expect(result.questions[0].stem, contains('3.14'));
     expect(result.questions[0].correctAnswers, ['A']);
   });
+
+  test(
+      'does not truncate subsequent questions on inline 答案解析 with numbered option analysis',
+      () {
+    const raw = '''
+1. 第一题题干（ ）
+A. 选项甲
+B. 选项乙
+C. 选项丙
+D. 选项丁
+答案：A
+答案解析：
+1. A正确，因为物质决定意识。
+2. B错误，因为表述片面。
+
+2. 另一题（ ）
+A. 选项一
+B. 选项二
+C. 选项三
+D. 选项四
+答案：B
+''';
+
+    final result = parser.parse(raw);
+    expect(result.questions, hasLength(2));
+
+    expect(result.questions[0].stem, contains('第一题题干'));
+    expect(result.questions[0].options.map((o) => o.key).toList(),
+        ['A', 'B', 'C', 'D']);
+    expect(result.questions[0].correctAnswers, ['A']);
+    expect(result.questions[0].explanation, contains('1. A正确，因为物质决定意识。'));
+    expect(result.questions[0].explanation, contains('2. B错误，因为表述片面。'));
+
+    expect(result.questions[1].stem, contains('另一题'));
+    expect(result.questions[1].options.map((o) => o.key).toList(),
+        ['A', 'B', 'C', 'D']);
+    expect(result.questions[1].correctAnswers, ['B']);
+  });
+
+  test(
+      'keeps wrapped continuation lines starting with year + space + CJK text in stem',
+      () {
+    const raw = '''
+1. 关于重要历史节点，下列说法正确的是（ ）
+2024 年召开了重要会议部署全面深化改革。
+1949 年中华人民共和国成立标志着新民主主义革命基本胜利。
+A. 表述正确
+B. 表述错误
+答案：A
+''';
+
+    final result = parser.parse(raw);
+    expect(result.questions, hasLength(1));
+    expect(result.questions[0].stem, contains('2024 年召开了重要会议'));
+    expect(result.questions[0].stem, contains('1949 年中华人民共和国成立'));
+    expect(result.questions[0].options.map((o) => o.key).toList(), ['A', 'B']);
+    expect(result.questions[0].correctAnswers, ['A']);
+  });
 }
