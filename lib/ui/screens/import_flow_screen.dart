@@ -35,6 +35,114 @@ class ImportFlowScreen extends StatefulWidget {
   final String? initialRawText;
   final List<ParsedCandidateQuestion>? initialStructuredCandidates;
 
+  /// Merges AI-enriched metadata back onto structured CSV/JSON candidates,
+  /// matching by exact `contentHash` first and falling back to
+  /// `normalizedStem` only when both the enriched and remaining original
+  /// entries are unique for that stem.
+  @visibleForTesting
+  static List<ParsedCandidateQuestion> mergeStructuredMetadata(
+    List<ParsedCandidateQuestion> originals,
+    List<ParsedCandidateQuestion> enriched,
+  ) {
+    final enrichedByHash = <String, List<int>>{};
+    final enrichedByStem = <String, List<int>>{};
+    for (var i = 0; i < enriched.length; i++) {
+      final item = enriched[i];
+      if (item.contentHash.isNotEmpty) {
+        enrichedByHash.putIfAbsent(item.contentHash, () => <int>[]).add(i);
+      }
+      final stemKey = normalizeStemForWarning(item.stem);
+      if (stemKey.isNotEmpty) {
+        enrichedByStem.putIfAbsent(stemKey, () => <int>[]).add(i);
+      }
+    }
+
+    final matchedIndices = List<int?>.filled(originals.length, null);
+    final usedEnriched = <int>{};
+
+    // Pass 1: exact contentHash match (handles duplicate stems with different
+    // options without cross-contaminating metadata).
+    for (var i = 0; i < originals.length; i++) {
+      final hash = originals[i].contentHash;
+      if (hash.isEmpty) continue;
+      final candidates = enrichedByHash[hash];
+      if (candidates == null || candidates.isEmpty) continue;
+      int? chosen;
+      for (final idx in candidates) {
+        if (!usedEnriched.contains(idx)) {
+          chosen = idx;
+          break;
+        }
+      }
+      // Identical contentHash rows share exact type, stem, and options, so
+      // reusing the first matching hash entry is safe when enriched deduplicated.
+      chosen ??= candidates.first;
+      matchedIndices[i] = chosen;
+      usedEnriched.add(chosen);
+    }
+
+    // Count remaining unmatched originals per normalized stem so ambiguous
+    // fallback matches are rejected.
+    final unmatchedStemCounts = <String, int>{};
+    for (var i = 0; i < originals.length; i++) {
+      if (matchedIndices[i] != null) continue;
+      final stemKey = normalizeStemForWarning(originals[i].stem);
+      if (stemKey.isEmpty) continue;
+      unmatchedStemCounts[stemKey] = (unmatchedStemCounts[stemKey] ?? 0) + 1;
+    }
+
+    // Pass 2: fallback to normalizedStem only if unmatched and unique in both
+    // enriched and remaining unmatched originals.
+    for (var i = 0; i < originals.length; i++) {
+      if (matchedIndices[i] != null) continue;
+      final stemKey = normalizeStemForWarning(originals[i].stem);
+      if (stemKey.isEmpty) continue;
+      if (unmatchedStemCounts[stemKey] != 1) continue;
+      final stemMatches = enrichedByStem[stemKey];
+      if (stemMatches == null || stemMatches.length != 1) continue;
+      final idx = stemMatches.single;
+      if (usedEnriched.contains(idx)) continue;
+      matchedIndices[i] = idx;
+      usedEnriched.add(idx);
+    }
+
+    final merged = <ParsedCandidateQuestion>[];
+    for (var i = 0; i < originals.length; i++) {
+      final orig = originals[i];
+      final matchIdx = matchedIndices[i];
+      if (matchIdx == null) {
+        merged.add(orig);
+        continue;
+      }
+      final patch = enriched[matchIdx];
+      merged.add(
+        orig.copyWith(
+          moduleId: patch.moduleId.isNotEmpty ? patch.moduleId : orig.moduleId,
+          suggestedModuleName: patch.suggestedModuleName.isNotEmpty
+              ? patch.suggestedModuleName
+              : orig.suggestedModuleName,
+          knowledgePoints: patch.knowledgePoints.isNotEmpty
+              ? patch.knowledgePoints
+              : orig.knowledgePoints,
+          explanation: patch.explanation.isNotEmpty
+              ? patch.explanation
+              : orig.explanation,
+          correctAnswers: orig.correctAnswers.isNotEmpty
+              ? orig.correctAnswers
+              : patch.correctAnswers,
+          answerSource: orig.correctAnswers.isNotEmpty
+              ? orig.answerSource
+              : patch.answerSource,
+          aiEnriched: patch.aiEnriched,
+          duplicateKind: patch.duplicateKind,
+          duplicateQuestionId: patch.duplicateQuestionId,
+          resolution: patch.resolution,
+        ),
+      );
+    }
+    return merged;
+  }
+
   @override
   State<ImportFlowScreen> createState() => _ImportFlowScreenState();
 }
@@ -149,54 +257,6 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
     return buffer.toString();
   }
 
-  List<ParsedCandidateQuestion> _mergeStructuredMetadata(
-    List<ParsedCandidateQuestion> originals,
-    List<ParsedCandidateQuestion> enriched,
-  ) {
-    final enrichedByStem = <String, ParsedCandidateQuestion>{};
-    for (final item in enriched) {
-      final key = normalizeStemForWarning(item.stem);
-      if (key.isNotEmpty) {
-        enrichedByStem.putIfAbsent(key, () => item);
-      }
-    }
-
-    final merged = <ParsedCandidateQuestion>[];
-    for (final orig in originals) {
-      final key = normalizeStemForWarning(orig.stem);
-      final patch = enrichedByStem[key];
-      if (patch == null) {
-        merged.add(orig);
-        continue;
-      }
-      merged.add(
-        orig.copyWith(
-          moduleId: patch.moduleId.isNotEmpty ? patch.moduleId : orig.moduleId,
-          suggestedModuleName: patch.suggestedModuleName.isNotEmpty
-              ? patch.suggestedModuleName
-              : orig.suggestedModuleName,
-          knowledgePoints: patch.knowledgePoints.isNotEmpty
-              ? patch.knowledgePoints
-              : orig.knowledgePoints,
-          explanation: patch.explanation.isNotEmpty
-              ? patch.explanation
-              : orig.explanation,
-          correctAnswers: orig.correctAnswers.isNotEmpty
-              ? orig.correctAnswers
-              : patch.correctAnswers,
-          answerSource: orig.correctAnswers.isNotEmpty
-              ? orig.answerSource
-              : patch.answerSource,
-          aiEnriched: patch.aiEnriched,
-          duplicateKind: patch.duplicateKind,
-          duplicateQuestionId: patch.duplicateQuestionId,
-          resolution: patch.resolution,
-        ),
-      );
-    }
-    return merged;
-  }
-
   Future<void> _startOrganize({bool previewOnlyResume = false}) async {
     final effectiveUseAi = _useAi && _hasApiKey;
     final token = ImportCancellationToken();
@@ -269,7 +329,7 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
             cancelToken: token,
             onProgress: _onProgress,
           );
-          final merged = _mergeStructuredMetadata(
+          final merged = ImportFlowScreen.mergeStructuredMetadata(
             structured,
             organized.candidates,
           );

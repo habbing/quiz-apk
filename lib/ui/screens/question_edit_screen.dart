@@ -37,6 +37,7 @@ class _QuestionEditScreenState extends State<QuestionEditScreen> {
   late String _moduleId;
   late AnswerSource _answerSource;
   late Set<String> _selectedAnswers;
+  late List<String> _originalAnswersNormalized;
   late List<String> _knowledgePoints;
   late List<_OptionEntry> _options;
 
@@ -56,18 +57,35 @@ class _QuestionEditScreenState extends State<QuestionEditScreen> {
     _type = q.type;
     _moduleId = _resolveValidModuleId(q.moduleId);
     _answerSource = q.answerSource;
-    _selectedAnswers = normalizeAnswers(q.correctAnswers).toSet();
     _knowledgePoints = List<String>.from(q.knowledgePoints);
-    _options = [
-      for (final opt in q.options)
+
+    // Re-key incoming options contiguously to A..H while preserving answer
+    // mappings (e.g. ['A', 'C'] with answer ['C'] -> ['A', 'B'] with ['B']).
+    final initialKeyMap = <String, String>{};
+    _options = <_OptionEntry>[];
+    for (var i = 0; i < q.options.length; i++) {
+      final opt = q.options[i];
+      final oldKey = opt.key.toUpperCase();
+      final newKey = _keyForIndex(i);
+      initialKeyMap.putIfAbsent(oldKey, () => newKey);
+      _options.add(
         _OptionEntry(
-          key: opt.key.toUpperCase(),
+          key: newKey,
           controller: TextEditingController(text: opt.text),
         ),
-    ];
-    // Filter any stale answer key not present in the option list.
+      );
+    }
+
     final validKeys = _options.map((o) => o.key).toSet();
-    _selectedAnswers.removeWhere((k) => !validKeys.contains(k));
+    final mappedAnswers = <String>{};
+    for (final oldKey in normalizeAnswers(q.correctAnswers)) {
+      final mapped = initialKeyMap[oldKey];
+      if (mapped != null && validKeys.contains(mapped)) {
+        mappedAnswers.add(mapped);
+      }
+    }
+    _selectedAnswers = mappedAnswers;
+    _originalAnswersNormalized = mappedAnswers.toList()..sort();
   }
 
   @override
@@ -215,6 +233,7 @@ class _QuestionEditScreenState extends State<QuestionEditScreen> {
     }
 
     final builtOptions = <QuestionOption>[];
+    final keyMap = <String, String>{};
     for (var i = 0; i < _options.length; i++) {
       final text = _options[i].controller.text.trim();
       if (text.isEmpty) {
@@ -223,7 +242,9 @@ class _QuestionEditScreenState extends State<QuestionEditScreen> {
         });
         return;
       }
-      builtOptions.add(QuestionOption(key: _keyForIndex(i), text: text));
+      final newKey = _keyForIndex(i);
+      keyMap[_options[i].key] = newKey;
+      builtOptions.add(QuestionOption(key: newKey, text: text));
     }
     setState(() => _optionValidationError = null);
 
@@ -236,12 +257,15 @@ class _QuestionEditScreenState extends State<QuestionEditScreen> {
     final explanation = _explanationController.text.trim();
     final validKeys = builtOptions.map((o) => o.key).toSet();
     final sortedAnswers = _selectedAnswers
+        .map((oldKey) => keyMap[oldKey])
+        .whereType<String>()
         .where(validKeys.contains)
+        .toSet()
         .toList()
       ..sort();
 
-    final originalSorted = normalizeAnswers(widget.question.correctAnswers);
-    final answersChanged = !listEquals(sortedAnswers, originalSorted);
+    final answersChanged =
+        !listEquals(sortedAnswers, _originalAnswersNormalized);
 
     final AnswerSource resolvedAnswerSource;
     if (sortedAnswers.isEmpty) {

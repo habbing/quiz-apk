@@ -221,7 +221,11 @@ class _BankScreenState extends State<BankScreen> {
 
       if (ext == 'pdf') {
         String? pdfPath = picked.path;
-        if (pdfPath == null || pdfPath.isEmpty) {
+        final needsTempPdfCopy = pdfPath == null ||
+            pdfPath.isEmpty ||
+            pdfPath.toLowerCase().startsWith('content://') ||
+            p.extension(pdfPath).toLowerCase() != '.pdf';
+        if (needsTempPdfCopy) {
           final bytes = await picked.readAsBytes();
           final tempDir = await getTemporaryDirectory();
           tempPdfFile = File(
@@ -395,11 +399,11 @@ class _BankScreenState extends State<BankScreen> {
         usedAiDirectMode: false,
       ),
     );
-    var dialogOpen = true;
-
-    final dialogFuture = showDialog<void>(
+    final rootNavigator = Navigator.of(context, rootNavigator: true);
+    final dialogRoute = DialogRoute<void>(
       context: context,
       barrierDismissible: false,
+      themes: InheritedTheme.capture(from: context, to: rootNavigator.context),
       builder: (dialogContext) => PopScope(
         canPop: false,
         child: ValueListenableBuilder<ImportProgress>(
@@ -437,37 +441,59 @@ class _BankScreenState extends State<BankScreen> {
           },
         ),
       ),
-    ).whenComplete(() {
+    );
+    var dialogOpen = true;
+    var notifierDisposed = false;
+
+    final dialogFuture = rootNavigator.push<void>(dialogRoute).whenComplete(() {
       dialogOpen = false;
     });
+    unawaited(
+      dialogRoute.completed.whenComplete(() {
+        if (!notifierDisposed) {
+          notifierDisposed = true;
+          progressNotifier.dispose();
+        }
+      }),
+    );
 
-    ({int enriched, int failed}) result;
+    ({int enriched, int failed})? result;
+    Object? enrichError;
     try {
       result = await widget.controller.aiImportOrganizer.enrichExistingQuestions(
         questions: targets,
         settings: settings,
         cancelToken: token,
         onProgress: (p) {
-          progressNotifier.value = p;
+          if (!notifierDisposed) {
+            progressNotifier.value = p;
+          }
         },
       );
+    } catch (e) {
+      enrichError = e;
     } finally {
-      if (dialogOpen && mounted) {
-        Navigator.of(context, rootNavigator: true).pop();
+      if (dialogOpen && rootNavigator.mounted && dialogRoute.isActive) {
+        if (dialogRoute.isCurrent) {
+          rootNavigator.pop();
+        } else {
+          rootNavigator.removeRoute(dialogRoute);
+        }
         await dialogFuture;
-      }
-      if (!dialogOpen) {
-        progressNotifier.dispose();
-      } else {
-        unawaited(dialogFuture.whenComplete(progressNotifier.dispose));
       }
     }
 
     if (!mounted) return;
+    if (enrichError != null) {
+      _showSnack('AI 补全失败：$enrichError');
+      return;
+    }
     await _refreshAll();
+    if (!mounted) return;
     final cancelNote = token.isCancelled ? '（已取消）' : '';
+    final summary = result!;
     _showSnack(
-      'AI 补全完成$cancelNote：成功 ${result.enriched} 道，失败 ${result.failed} 道',
+      'AI 补全完成$cancelNote：成功 ${summary.enriched} 道，失败 ${summary.failed} 道',
     );
   }
 
@@ -1221,42 +1247,10 @@ class _ModuleManagerSheetState extends State<_ModuleManagerSheet> {
   }
 
   Future<void> _renameModule(PoliticsModule module) async {
-    final nameCtrl = TextEditingController(text: module.name);
-    String? dialogError;
     final newName = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('重命名模块'),
-          content: TextField(
-            controller: nameCtrl,
-            autofocus: true,
-            decoration: InputDecoration(
-              labelText: '模块名称',
-              errorText: dialogError,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final trimmed = nameCtrl.text.trim();
-                if (trimmed.isEmpty) {
-                  setDialogState(() => dialogError = '模块名称不能为空');
-                  return;
-                }
-                Navigator.of(dialogContext).pop(trimmed);
-              },
-              child: const Text('保存'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _RenameModuleDialog(initialName: module.name),
     );
-    nameCtrl.dispose();
     if (newName == null || newName == module.name || !mounted) return;
 
     setState(() {
@@ -1439,6 +1433,67 @@ class _ModuleManagerSheetState extends State<_ModuleManagerSheet> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _RenameModuleDialog extends StatefulWidget {
+  const _RenameModuleDialog({required this.initialName});
+
+  final String initialName;
+
+  @override
+  State<_RenameModuleDialog> createState() => _RenameModuleDialogState();
+}
+
+class _RenameModuleDialogState extends State<_RenameModuleDialog> {
+  late final TextEditingController _nameController;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.initialName);
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final trimmed = _nameController.text.trim();
+    if (trimmed.isEmpty) {
+      setState(() => _errorText = '模块名称不能为空');
+      return;
+    }
+    Navigator.of(context).pop(trimmed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('重命名模块'),
+      content: TextField(
+        controller: _nameController,
+        autofocus: true,
+        onSubmitted: (_) => _submit(),
+        decoration: InputDecoration(
+          labelText: '模块名称',
+          errorText: _errorText,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('保存'),
+        ),
+      ],
     );
   }
 }
