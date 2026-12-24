@@ -710,12 +710,25 @@ class AiImportOrganizer {
         return _extractItemMaps(decoded);
       } catch (e) {
         lastError = e;
-        if (cancelToken?.isCancelled == true || attempt == 1) {
+        if (cancelToken?.isCancelled == true ||
+            attempt == 1 ||
+            !_isRetryableError(e)) {
           rethrow;
         }
       }
     }
     throw lastError!;
+  }
+
+  bool _isRetryableError(Object error) {
+    if (error is AiClientException) {
+      final statusCode = error.statusCode;
+      if (statusCode != null) {
+        return statusCode == 429 || statusCode >= 500;
+      }
+      return error.isRetryable;
+    }
+    return false;
   }
 
   List<Map<String, dynamic>> _extractItemMaps(dynamic decoded) {
@@ -727,10 +740,16 @@ class AiImportOrganizer {
       if (candidateList is List) {
         list = candidateList;
       } else {
-        throw const AiClientException('AI 返回的 JSON 缺少 items/questions 列表');
+        throw const AiClientException(
+          'AI 返回的 JSON 缺少 items/questions 列表',
+          isRetryable: true,
+        );
       }
     } else {
-      throw const AiClientException('AI 返回的 JSON 结构不符合预期');
+      throw const AiClientException(
+        'AI 返回的 JSON 结构不符合预期',
+        isRetryable: true,
+      );
     }
 
     return [

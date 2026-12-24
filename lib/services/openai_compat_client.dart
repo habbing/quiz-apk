@@ -8,10 +8,21 @@ import '../models/app_settings.dart';
 /// Exception thrown by [OpenAiCompatClient] with a user-facing Simplified
 /// Chinese diagnostic message and optional HTTP status code.
 class AiClientException implements Exception {
-  const AiClientException(this.message, {this.statusCode});
+  const AiClientException(
+    this.message, {
+    this.statusCode,
+    this.isRetryable = false,
+  });
 
   final String message;
   final int? statusCode;
+
+  /// Whether a caller may safely retry this failure once as a transient error.
+  ///
+  /// True for timeouts, network errors, HTTP 429/5xx, and schema mismatches;
+  /// false for 4xx client/auth errors, local config errors, and already-retried
+  /// double-JSON failures from [OpenAiCompatClient.chatJson].
+  final bool isRetryable;
 
   @override
   String toString() => statusCode != null
@@ -75,9 +86,13 @@ class OpenAiCompatClient {
     } on TimeoutException {
       throw AiClientException(
         'AI 请求超时（${timeout.inSeconds} 秒），请稍后重试或调大超时时间',
+        isRetryable: true,
       );
     } on http.ClientException catch (e) {
-      throw AiClientException('网络请求失败：${e.message}');
+      throw AiClientException(
+        '网络请求失败：${e.message}',
+        isRetryable: true,
+      );
     }
 
     final bodyText = utf8.decode(response.bodyBytes, allowMalformed: true);
@@ -85,6 +100,7 @@ class OpenAiCompatClient {
       throw AiClientException(
         _formatHttpErrorMessage(response.statusCode, bodyText),
         statusCode: response.statusCode,
+        isRetryable: response.statusCode == 429 || response.statusCode >= 500,
       );
     }
 
@@ -132,7 +148,10 @@ class OpenAiCompatClient {
       try {
         return _parseRelaxedJson(retryReply);
       } on FormatException {
-        throw const AiClientException('AI 连续两次未返回合法 JSON，请稍后重试');
+        throw const AiClientException(
+          'AI 连续两次未返回合法 JSON，请稍后重试',
+          isRetryable: false,
+        );
       }
     }
   }

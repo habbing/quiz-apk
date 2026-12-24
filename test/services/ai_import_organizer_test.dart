@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -833,6 +834,242 @@ D. 选项丁
       expect(chunks[1].endsWith('\n'), isTrue);
       final tailOfFirst = chunks[0].substring(chunks[0].length - 200);
       expect(chunks[1], contains(tailOfFirst));
+    });
+
+    test('Mode 1 fails fast in 1 HTTP call on HTTP 401, 403, 400, and 404',
+        () async {
+      for (final statusCode in [401, 403, 400, 404]) {
+        var callCount = 0;
+        final mockClient = MockClient((request) async {
+          callCount++;
+          return http.Response('Client error $statusCode', statusCode);
+        });
+
+        final organizer = AiImportOrganizer(
+          localParser: const LocalQuestionParser(),
+          aiClient: OpenAiCompatClient(httpClient: mockClient),
+          questionRepo: questionRepo,
+          sessionRepo: sessionRepo,
+        );
+
+        final result = await organizer.organizeText(
+          sourceName: 'err_$statusCode.txt',
+          rawText: _buildStructuredText(2),
+          settings: _makeSettings(),
+        );
+
+        expect(
+          callCount,
+          1,
+          reason: 'HTTP $statusCode should fail fast without retrying',
+        );
+        expect(result.candidates, hasLength(2));
+        expect(result.enrichedCount, 0);
+        expect(result.unenrichedCount, 2);
+        expect(result.warningMessage, isNotNull);
+      }
+    });
+
+    test('enrichExistingQuestions exits after 1 HTTP call on HTTP 401/403',
+        () async {
+      final questions = [
+        for (var i = 1; i <= 13; i++)
+          _makeDbQuestion(
+            id: 'auth_q_$i',
+            stem: '鉴权失败测试题干 $i',
+            options: const [
+              QuestionOption(key: 'A', text: '甲'),
+              QuestionOption(key: 'B', text: '乙'),
+            ],
+            source: QuestionSource.imported,
+            knowledgePoints: const [],
+          ),
+      ];
+      await questionRepo.insertQuestions(questions);
+
+      for (final statusCode in [401, 403]) {
+        var callCount = 0;
+        final mockClient = MockClient((request) async {
+          callCount++;
+          return http.Response('Auth error $statusCode', statusCode);
+        });
+
+        final organizer = AiImportOrganizer(
+          localParser: const LocalQuestionParser(),
+          aiClient: OpenAiCompatClient(httpClient: mockClient),
+          questionRepo: questionRepo,
+          sessionRepo: sessionRepo,
+        );
+
+        final stats = await organizer.enrichExistingQuestions(
+          questions: questions,
+          settings: _makeSettings(),
+        );
+
+        expect(
+          callCount,
+          1,
+          reason: 'HTTP $statusCode should not retry before early exit',
+        );
+        expect(stats.enriched, 0);
+        expect(stats.failed, 13);
+      }
+    });
+
+    test('Mode 1 makes exactly 2 HTTP calls on persistent malformed non-JSON',
+        () async {
+      var callCount = 0;
+      final mockClient = MockClient((request) async {
+        callCount++;
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {
+                    'role': 'assistant',
+                    'content': '这不是 JSON，只是普通自然语言回复 $callCount',
+                  },
+                },
+              ],
+            }),
+          ),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+
+      final organizer = AiImportOrganizer(
+        localParser: const LocalQuestionParser(),
+        aiClient: OpenAiCompatClient(httpClient: mockClient),
+        questionRepo: questionRepo,
+        sessionRepo: sessionRepo,
+      );
+
+      final result = await organizer.organizeText(
+        sourceName: 'bad_json.txt',
+        rawText: _buildStructuredText(2),
+        settings: _makeSettings(),
+      );
+
+      // Exactly 2 HTTP calls from chatJson()'s single JSON retry, NOT 4.
+      expect(callCount, 2);
+      expect(result.candidates, hasLength(2));
+      expect(result.enrichedCount, 0);
+      expect(result.unenrichedCount, 2);
+      expect(result.warningMessage, isNotNull);
+    });
+
+    test('Mode 1 retries transient HTTP 429 and 500 once and succeeds',
+        () async {
+      for (final statusCode in [429, 500]) {
+        var callCount = 0;
+        final mockClient = MockClient((request) async {
+          callCount++;
+          if (callCount == 1) {
+            return http.Response('Transient $statusCode', statusCode);
+          }
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final userContent = ((body['messages'] as List<dynamic>)[1]
+              as Map<String, dynamic>)['content'] as String;
+          final items =
+              (jsonDecode(userContent) as Map<String, dynamic>)['questions']
+                  as List<dynamic>;
+          return _chatJsonResponse({
+            'items': [
+              for (final item in items)
+                {
+                  'localId': (item as Map<String, dynamic>)['localId'],
+                  'module': '马原',
+                  'knowledgePoints': ['重试成功$statusCode'],
+                  'explanation': '重试后解析',
+                },
+            ],
+          });
+        });
+
+        final organizer = AiImportOrganizer(
+          localParser: const LocalQuestionParser(),
+          aiClient: OpenAiCompatClient(httpClient: mockClient),
+          questionRepo: questionRepo,
+          sessionRepo: sessionRepo,
+        );
+
+        final result = await organizer.organizeText(
+          sourceName: 'transient_$statusCode.txt',
+          rawText: _buildStructuredText(2),
+          settings: _makeSettings(),
+        );
+
+        expect(callCount, 2, reason: 'HTTP $statusCode should retry once');
+        expect(result.enrichedCount, 2);
+        expect(result.unenrichedCount, 0);
+        expect(result.warningMessage, isNull);
+      }
+    });
+
+    test('Mode 1 retries once on timeout, network error, and schema mismatch',
+        () async {
+      final scenarios = <({String name, Object Function() failure})>[
+        (
+          name: 'timeout',
+          failure: () => throw TimeoutException('request timed out'),
+        ),
+        (
+          name: 'network',
+          failure: () => throw http.ClientException('connection reset'),
+        ),
+        (
+          name: 'schema_mismatch',
+          failure: () => _chatJsonResponse({'unexpected': []}),
+        ),
+      ];
+
+      for (final scenario in scenarios) {
+        var callCount = 0;
+        final mockClient = MockClient((request) async {
+          callCount++;
+          if (callCount == 1) {
+            final res = scenario.failure();
+            return res as http.Response;
+          }
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final userContent = ((body['messages'] as List<dynamic>)[1]
+              as Map<String, dynamic>)['content'] as String;
+          final items =
+              (jsonDecode(userContent) as Map<String, dynamic>)['questions']
+                  as List<dynamic>;
+          return _chatJsonResponse({
+            'items': [
+              for (final item in items)
+                {
+                  'localId': (item as Map<String, dynamic>)['localId'],
+                  'module': '马原',
+                  'knowledgePoints': ['恢复标签'],
+                  'explanation': '恢复后解析',
+                },
+            ],
+          });
+        });
+
+        final organizer = AiImportOrganizer(
+          localParser: const LocalQuestionParser(),
+          aiClient: OpenAiCompatClient(httpClient: mockClient),
+          questionRepo: questionRepo,
+          sessionRepo: sessionRepo,
+        );
+
+        final result = await organizer.organizeText(
+          sourceName: '${scenario.name}.txt',
+          rawText: _buildStructuredText(2),
+          settings: _makeSettings(),
+        );
+
+        expect(callCount, 2, reason: '${scenario.name} should retry once');
+        expect(result.enrichedCount, 2);
+        expect(result.unenrichedCount, 0);
+        expect(result.warningMessage, isNull);
+      }
     });
   });
 }
