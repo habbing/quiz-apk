@@ -67,7 +67,7 @@ class _ExamTakingScreenState extends State<ExamTakingScreen>
         !_isSubmitting &&
         _paper!.status == ExamPaperStatus.inProgress &&
         widget.controller.db.isOpen) {
-      unawaited(widget.controller.examRepo.savePaper(_buildCurrentPaper()));
+      unawaited(_persistProgress());
     }
     super.dispose();
   }
@@ -168,10 +168,15 @@ class _ExamTakingScreenState extends State<ExamTakingScreen>
     );
   }
 
-  /// Serializes `in_progress` saves and refuses to write once submission begins,
-  /// preventing stale async writes from overwriting a `submitted` status.
+  /// Serializes `in_progress` saves and refuses to write once submission begins
+  /// or if the database already records the paper as `submitted`.
   Future<void> _persistProgress() async {
-    if (_paper == null || _submitted || _isSubmitting) return;
+    if (_paper == null ||
+        _submitted ||
+        _isSubmitting ||
+        !widget.controller.db.isOpen) {
+      return;
+    }
     if (_persistInFlight) {
       _persistDirty = true;
       return _persistIdleCompleter?.future ?? Future.value();
@@ -182,7 +187,26 @@ class _ExamTakingScreenState extends State<ExamTakingScreen>
     try {
       do {
         _persistDirty = false;
-        if (_submitted || _isSubmitting || _paper == null) break;
+        if (_submitted ||
+            _isSubmitting ||
+            _paper == null ||
+            !widget.controller.db.isOpen) {
+          break;
+        }
+        final currentPaper = _paper!;
+        final persisted =
+            await widget.controller.examRepo.getPaperById(currentPaper.id);
+        if (persisted?.status == ExamPaperStatus.submitted) {
+          _submitted = true;
+          _paper = persisted;
+          break;
+        }
+        if (_submitted ||
+            _isSubmitting ||
+            _paper == null ||
+            !widget.controller.db.isOpen) {
+          break;
+        }
         await widget.controller.examRepo.savePaper(_buildCurrentPaper());
       } while (_persistDirty && !_submitted && !_isSubmitting);
     } finally {
@@ -479,7 +503,12 @@ class _ExamTakingScreenState extends State<ExamTakingScreen>
         settings: widget.controller.settings,
       );
       _submitted = true;
-      await widget.controller.refreshDashboard();
+      _paper = result.submittedPaper;
+      try {
+        await widget.controller.refreshDashboard();
+      } catch (_) {
+        // Dashboard refreshes again when returning to QuizHomeScreen.
+      }
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(
@@ -492,6 +521,39 @@ class _ExamTakingScreenState extends State<ExamTakingScreen>
         ),
       );
     } catch (e) {
+      ExamPaper? persisted;
+      if (widget.controller.db.isOpen) {
+        try {
+          persisted = await widget.controller.examRepo.getPaperById(paper.id);
+        } catch (_) {
+          // Fall back to standard error handling if status cannot be verified.
+        }
+      }
+      if (persisted?.status == ExamPaperStatus.submitted) {
+        _submitted = true;
+        _paper = persisted;
+        try {
+          await widget.controller.refreshDashboard();
+        } catch (_) {
+          // Dashboard refreshes again when returning to QuizHomeScreen.
+        }
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text('试卷已交卷，但错题记录同步出现异常：$e')),
+          );
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute<void>(
+            builder: (_) => ExamResultScreen(
+              controller: widget.controller,
+              paperId: persisted!.id,
+              onOpenSimilarStudio: widget.onOpenSimilarStudio,
+            ),
+          ),
+        );
+        return;
+      }
       if (!mounted) return;
       setState(() {
         _isSubmitting = false;
@@ -906,7 +968,11 @@ class _OptionCard extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w700,
-                      color: isSelected ? Colors.white : scheme.onSurface,
+                      color: isSelected
+                          ? (isSingle
+                              ? semantics.onSingleChoice
+                              : semantics.onMultipleChoice)
+                          : scheme.onSurface,
                     ),
                   ),
                 ),

@@ -169,15 +169,23 @@ class _ExamResultScreenState extends State<ExamResultScreen> {
   Future<void> _editMistakeNote(String questionId, MistakeRecord mistake) async {
     final savedNote = await showDialog<String>(
       context: context,
-      builder: (_) => _MistakeNoteDialog(initialNote: mistake.note),
+      builder: (_) => _MistakeNoteDialog(
+        initialNote: (_mistakes[questionId] ?? mistake).note,
+      ),
     );
 
     if (savedNote == null || !mounted) return;
     try {
       await widget.controller.mistakeRepo.updateNote(questionId, savedNote);
+      final fallback = _mistakes[questionId] == null
+          ? await widget.controller.mistakeRepo.getByQuestionId(questionId)
+          : null;
       if (!mounted) return;
       setState(() {
-        _mistakes[questionId] = mistake.copyWith(note: savedNote);
+        final latest = _mistakes[questionId] ?? fallback;
+        if (latest != null) {
+          _mistakes[questionId] = latest.copyWith(note: savedNote);
+        }
       });
       _showSnack('笔记已保存');
     } catch (e) {
@@ -198,19 +206,23 @@ class _ExamResultScreenState extends State<ExamResultScreen> {
     setState(() => _analyzingIds.add(qId));
     try {
       final liveQuestion = _liveQuestions[qId];
-      final mistake = _mistakes[qId];
+      final initialMistake = _mistakes[qId];
       final questionForAi = liveQuestion ?? _questionFromSnapshot(snapshot);
       final analysis =
           await widget.controller.aiSimilarService.generateAndCacheDeepAnalysis(
         question: questionForAi,
-        mistake: mistake,
+        mistake: initialMistake,
         settings: widget.controller.settings,
       );
+      final fallback = _mistakes[qId] == null
+          ? await widget.controller.mistakeRepo.getByQuestionId(qId)
+          : null;
       if (!mounted) return;
       setState(() {
         _analysisOverrides[qId] = analysis;
-        if (mistake != null) {
-          _mistakes[qId] = mistake.copyWith(aiDeepAnalysis: analysis);
+        final latest = _mistakes[qId] ?? fallback;
+        if (latest != null) {
+          _mistakes[qId] = latest.copyWith(aiDeepAnalysis: analysis);
         }
       });
     } on AiClientException catch (e) {
@@ -450,18 +462,17 @@ class _ScoreHeroCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final accuracyPct = (breakdown.accuracy * 100).round();
+    final gradientColors = isDark
+        ? AppTheme.scoreHeroDarkGradient
+        : AppTheme.scoreHeroLightGradient;
 
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [
-            scheme.primary,
-            Color.lerp(scheme.primary, semantics.academicNavy, 0.45) ??
-                scheme.primary,
-          ],
+          colors: gradientColors,
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),

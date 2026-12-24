@@ -239,12 +239,12 @@ class _QuizHomeScreenState extends State<QuizHomeScreen> {
                 FilledButton.icon(
                   onPressed: _isGenerating ? null : _startSimulationExam,
                   icon: _isGenerating
-                      ? const SizedBox(
+                      ? SizedBox(
                           width: 18,
                           height: 18,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: Colors.white,
+                            color: scheme.onPrimary,
                           ),
                         )
                       : const Icon(Icons.assignment_outlined),
@@ -548,7 +548,7 @@ class _ResumeBanner extends StatelessWidget {
             child: FilledButton(
               style: FilledButton.styleFrom(
                 backgroundColor: semantics.warning,
-                foregroundColor: Colors.white,
+                foregroundColor: semantics.onWarning,
                 minimumSize: const Size(0, 42),
               ),
               onPressed: onResume,

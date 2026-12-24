@@ -5,42 +5,51 @@ import 'package:material_ui/material_ui.dart';
 class QuizSemanticColors extends ThemeExtension<QuizSemanticColors> {
   const QuizSemanticColors({
     required this.singleChoice,
+    required this.onSingleChoice,
     required this.singleChoiceContainer,
     required this.multipleChoice,
+    required this.onMultipleChoice,
     required this.multipleChoiceContainer,
     required this.correct,
     required this.correctContainer,
     required this.wrong,
     required this.wrongContainer,
     required this.warning,
+    required this.onWarning,
     required this.warningContainer,
     required this.academicNavy,
     required this.cardBorder,
   });
 
   final Color singleChoice;
+  final Color onSingleChoice;
   final Color singleChoiceContainer;
   final Color multipleChoice;
+  final Color onMultipleChoice;
   final Color multipleChoiceContainer;
   final Color correct;
   final Color correctContainer;
   final Color wrong;
   final Color wrongContainer;
   final Color warning;
+  final Color onWarning;
   final Color warningContainer;
   final Color academicNavy;
   final Color cardBorder;
 
   static const light = QuizSemanticColors(
     singleChoice: Color(0xFF0F766E),
+    onSingleChoice: Colors.white,
     singleChoiceContainer: Color(0xFFCCFBF1),
     multipleChoice: Color(0xFF3730A3),
+    onMultipleChoice: Colors.white,
     multipleChoiceContainer: Color(0xFFE0E7FF),
     correct: Color(0xFF047857),
     correctContainer: Color(0xFFD1FAE5),
     wrong: Color(0xFFC23030),
     wrongContainer: Color(0xFFFEE2E2),
     warning: Color(0xFFB45309),
+    onWarning: Colors.white,
     warningContainer: Color(0xFFFEF3C7),
     academicNavy: Color(0xFF1E3A5F),
     cardBorder: Color(0xFFE6E0D8),
@@ -48,14 +57,17 @@ class QuizSemanticColors extends ThemeExtension<QuizSemanticColors> {
 
   static const dark = QuizSemanticColors(
     singleChoice: Color(0xFF5EEAD4),
+    onSingleChoice: Color(0xFF042F2E),
     singleChoiceContainer: Color(0xFF134E4A),
     multipleChoice: Color(0xFFA5B4FC),
+    onMultipleChoice: Color(0xFF1E1B4B),
     multipleChoiceContainer: Color(0xFF312E81),
     correct: Color(0xFF6EE7B7),
     correctContainer: Color(0xFF064E3B),
     wrong: Color(0xFFFCA5A5),
     wrongContainer: Color(0xFF7F1D1D),
     warning: Color(0xFFFCD34D),
+    onWarning: Color(0xFF2B1800),
     warningContainer: Color(0xFF78350F),
     academicNavy: Color(0xFF93C5FD),
     cardBorder: Color(0xFF3A3333),
@@ -68,23 +80,28 @@ class QuizSemanticColors extends ThemeExtension<QuizSemanticColors> {
   @override
   QuizSemanticColors copyWith({
     Color? singleChoice,
+    Color? onSingleChoice,
     Color? singleChoiceContainer,
     Color? multipleChoice,
+    Color? onMultipleChoice,
     Color? multipleChoiceContainer,
     Color? correct,
     Color? correctContainer,
     Color? wrong,
     Color? wrongContainer,
     Color? warning,
+    Color? onWarning,
     Color? warningContainer,
     Color? academicNavy,
     Color? cardBorder,
   }) {
     return QuizSemanticColors(
       singleChoice: singleChoice ?? this.singleChoice,
+      onSingleChoice: onSingleChoice ?? this.onSingleChoice,
       singleChoiceContainer:
           singleChoiceContainer ?? this.singleChoiceContainer,
       multipleChoice: multipleChoice ?? this.multipleChoice,
+      onMultipleChoice: onMultipleChoice ?? this.onMultipleChoice,
       multipleChoiceContainer:
           multipleChoiceContainer ?? this.multipleChoiceContainer,
       correct: correct ?? this.correct,
@@ -92,6 +109,7 @@ class QuizSemanticColors extends ThemeExtension<QuizSemanticColors> {
       wrong: wrong ?? this.wrong,
       wrongContainer: wrongContainer ?? this.wrongContainer,
       warning: warning ?? this.warning,
+      onWarning: onWarning ?? this.onWarning,
       warningContainer: warningContainer ?? this.warningContainer,
       academicNavy: academicNavy ?? this.academicNavy,
       cardBorder: cardBorder ?? this.cardBorder,
@@ -106,9 +124,12 @@ class QuizSemanticColors extends ThemeExtension<QuizSemanticColors> {
     if (other is! QuizSemanticColors) return this;
     return QuizSemanticColors(
       singleChoice: Color.lerp(singleChoice, other.singleChoice, t)!,
+      onSingleChoice: Color.lerp(onSingleChoice, other.onSingleChoice, t)!,
       singleChoiceContainer:
           Color.lerp(singleChoiceContainer, other.singleChoiceContainer, t)!,
       multipleChoice: Color.lerp(multipleChoice, other.multipleChoice, t)!,
+      onMultipleChoice:
+          Color.lerp(onMultipleChoice, other.onMultipleChoice, t)!,
       multipleChoiceContainer: Color.lerp(
         multipleChoiceContainer,
         other.multipleChoiceContainer,
@@ -120,6 +141,7 @@ class QuizSemanticColors extends ThemeExtension<QuizSemanticColors> {
       wrong: Color.lerp(wrong, other.wrong, t)!,
       wrongContainer: Color.lerp(wrongContainer, other.wrongContainer, t)!,
       warning: Color.lerp(warning, other.warning, t)!,
+      onWarning: Color.lerp(onWarning, other.onWarning, t)!,
       warningContainer:
           Color.lerp(warningContainer, other.warningContainer, t)!,
       academicNavy: Color.lerp(academicNavy, other.academicNavy, t)!,
@@ -137,6 +159,16 @@ class AppTheme {
   static const Color lightCard = Color(0xFFFFFFFF);
   static const Color darkSurface = Color(0xFF161313);
   static const Color darkCard = Color(0xFF211C1C);
+
+  /// Fixed deep crimson-to-navy stops ensuring readable white text in both modes.
+  static const List<Color> scoreHeroLightGradient = [
+    Color(0xFF8B1D2C),
+    Color(0xFF1E3A5F),
+  ];
+  static const List<Color> scoreHeroDarkGradient = [
+    Color(0xFF6B1623),
+    Color(0xFF152942),
+  ];
 
   static ThemeData light() {
     final scheme = ColorScheme.fromSeed(
