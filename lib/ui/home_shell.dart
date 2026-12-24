@@ -1,11 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../state/app_controller.dart';
+import 'screens/bank_screen.dart';
 import 'screens/exam_result_screen.dart';
 import 'screens/quiz_home_screen.dart';
 
 /// Root 4-tab shell (`刷题`, `题库`, `错题本`, `设置`) with replaceable tab
-/// builders so Tasks 8–9 can wire real bank, mistake, and settings screens.
+/// builders so Task 9 can wire real mistake and settings screens.
 class HomeShell extends StatefulWidget {
   const HomeShell({
     super.key,
@@ -55,11 +56,7 @@ class _HomeShellState extends State<HomeShell> {
         onOpenSimilarStudio: widget.onOpenSimilarStudio,
       ),
       widget.bankTabBuilder?.call(context) ??
-          const _PlaceholderTabScreen(
-            title: '题库管理',
-            icon: Icons.library_books_outlined,
-            message: '题库浏览、导入与模块管理模块即将上线。',
-          ),
+          BankScreen(controller: widget.controller),
       widget.mistakesTabBuilder?.call(context) ??
           const _PlaceholderTabScreen(
             title: '错题本',
@@ -77,7 +74,13 @@ class _HomeShellState extends State<HomeShell> {
     return Scaffold(
       body: IndexedStack(
         index: _selectedIndex,
-        children: pages,
+        children: [
+          for (var i = 0; i < pages.length; i++)
+            TickerMode(
+              enabled: _selectedIndex == i,
+              child: pages[i],
+            ),
+        ],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedIndex,
