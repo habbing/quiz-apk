@@ -89,7 +89,9 @@ void main() {
 
   group('Theme WCAG contrast tokens', () {
     test('AppTheme.light() semantic on-colors and hero stops meet >= 4.5:1', () {
-      final semantics = AppTheme.light().extension<QuizSemanticColors>()!;
+      final theme = AppTheme.light();
+      final scheme = theme.colorScheme;
+      final semantics = theme.extension<QuizSemanticColors>()!;
       expect(
         _contrastRatio(semantics.onWarning, semantics.warning),
         greaterThanOrEqualTo(4.5),
@@ -108,10 +110,20 @@ void main() {
           greaterThanOrEqualTo(4.5),
         );
       }
+      final disabledFilledBg = Color.alphaBlend(
+        scheme.onSurface.withValues(alpha: 0.12),
+        scheme.surface,
+      );
+      expect(
+        _contrastRatio(scheme.onSurfaceVariant, disabledFilledBg),
+        greaterThanOrEqualTo(4.5),
+      );
     });
 
     test('AppTheme.dark() semantic on-colors and hero stops meet >= 4.5:1', () {
-      final semantics = AppTheme.dark().extension<QuizSemanticColors>()!;
+      final theme = AppTheme.dark();
+      final scheme = theme.colorScheme;
+      final semantics = theme.extension<QuizSemanticColors>()!;
       expect(
         _contrastRatio(semantics.onWarning, semantics.warning),
         greaterThanOrEqualTo(4.5),
@@ -130,6 +142,14 @@ void main() {
           greaterThanOrEqualTo(4.5),
         );
       }
+      final disabledFilledBg = Color.alphaBlend(
+        scheme.onSurface.withValues(alpha: 0.12),
+        scheme.surface,
+      );
+      expect(
+        _contrastRatio(scheme.onSurfaceVariant, disabledFilledBg),
+        greaterThanOrEqualTo(4.5),
+      );
     });
   });
 

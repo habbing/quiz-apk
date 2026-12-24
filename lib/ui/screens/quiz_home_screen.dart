@@ -244,7 +244,7 @@ class _QuizHomeScreenState extends State<QuizHomeScreen> {
                           height: 18,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: scheme.onPrimary,
+                            color: scheme.onSurfaceVariant,
                           ),
                         )
                       : const Icon(Icons.assignment_outlined),
