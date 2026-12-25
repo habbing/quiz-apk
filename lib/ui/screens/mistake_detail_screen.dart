@@ -43,6 +43,7 @@ class _MistakeDetailScreenState extends State<MistakeDetailScreen> {
   bool _isTogglingStatus = false;
   bool _isPromoting = false;
   bool _isVerifying = false;
+  bool _isEditingQuestion = false;
   String? _loadError;
 
   @override
@@ -264,32 +265,46 @@ class _MistakeDetailScreenState extends State<MistakeDetailScreen> {
 
   Future<void> _editQuestion() async {
     final question = _question;
-    if (question == null) return;
-    final edited = await Navigator.of(context).push<Question>(
-      MaterialPageRoute<Question>(
-        builder: (_) => QuestionEditScreen(
-          controller: widget.controller,
-          question: question,
-        ),
-      ),
-    );
-    if (!mounted) return;
-    if (edited != null) {
-      setState(() {
-        _question = edited;
-      });
-      unawaited(widget.controller.refreshDashboard());
+    if (_isLoading ||
+        _isPromoting ||
+        _isVerifying ||
+        _isTogglingStatus ||
+        _isEditingQuestion ||
+        question == null) {
       return;
     }
-    final latest =
-        await widget.controller.questionRepo.getQuestionById(widget.questionId);
-    if (!mounted) return;
-    if (latest == null) {
-      Navigator.of(context).pop();
-    } else if (latest != _question) {
-      setState(() {
-        _question = latest;
-      });
+    setState(() => _isEditingQuestion = true);
+    try {
+      final edited = await Navigator.of(context).push<Question>(
+        MaterialPageRoute<Question>(
+          builder: (_) => QuestionEditScreen(
+            controller: widget.controller,
+            question: question,
+          ),
+        ),
+      );
+      if (!mounted) return;
+      if (edited != null) {
+        setState(() {
+          _question = edited;
+        });
+        unawaited(widget.controller.refreshDashboard());
+        return;
+      }
+      final latest = await widget.controller.questionRepo
+          .getQuestionById(widget.questionId);
+      if (!mounted) return;
+      if (latest == null) {
+        Navigator.of(context).pop();
+      } else if (latest != _question) {
+        setState(() {
+          _question = latest;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isEditingQuestion = false);
+      }
     }
   }
 
@@ -314,7 +329,12 @@ class _MistakeDetailScreenState extends State<MistakeDetailScreen> {
             IconButton(
               tooltip: '编辑题目',
               icon: const Icon(Icons.edit_outlined),
-              onPressed: _editQuestion,
+              onPressed: (_isPromoting ||
+                      _isVerifying ||
+                      _isTogglingStatus ||
+                      _isEditingQuestion)
+                  ? null
+                  : _editQuestion,
             ),
         ],
       ),

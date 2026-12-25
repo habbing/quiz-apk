@@ -283,7 +283,8 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
       final ImportPreviewResult result;
       final sourceName = _packNameController.text.trim().isNotEmpty
           ? _packNameController.text.trim()
-          : (widget.initialSourceName ?? '导入题包');
+          : (widget.initialSourceName ??
+              (widget.targetMistakeBook ? '导入错题' : '导入题包'));
 
       final duplicateInBankOnly = !widget.targetMistakeBook;
 
@@ -625,52 +626,50 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
 
     setState(() => _isCommitting = true);
     try {
-      if (saveInBank && (toInsert.isNotEmpty || toOverwrite.isNotEmpty)) {
-        final pack = QuestionPack(
-          id: packId,
-          name: packName,
-          sourceType: widget.targetMistakeBook
-              ? (_isPasteInput ? 'mistake_paste' : 'mistake_import')
-              : (widget.initialPasteMode ? 'paste' : 'import'),
-          createdAt: now,
-        );
-        await widget.controller.questionRepo.createPack(pack);
-      }
+      final pack = (saveInBank && (toInsert.isNotEmpty || toOverwrite.isNotEmpty))
+          ? QuestionPack(
+              id: packId,
+              name: packName,
+              sourceType: widget.targetMistakeBook
+                  ? (_isPasteInput ? 'mistake_paste' : 'mistake_import')
+                  : (widget.initialPasteMode ? 'paste' : 'import'),
+              createdAt: now,
+            )
+          : null;
 
-      if (toInsert.isNotEmpty) {
-        await widget.controller.questionRepo.insertQuestions(toInsert);
-      }
-      final overwrittenIds = <String>[];
-      for (final q in toOverwrite) {
-        final saved =
-            await widget.controller.questionRepo.upsertByContentHash(q);
-        overwrittenIds.add(saved.id);
-      }
+      final result = await widget.controller.questionRepo.commitImportBatch(
+        pack: pack,
+        toInsert: toInsert,
+        toOverwrite: toOverwrite,
+        recordMistakes: widget.targetMistakeBook,
+        extraMistakeQuestionIds: skippedDuplicateIds,
+        now: now,
+      );
+      final overwrittenIds = result.overwrittenIds;
 
       final String summary;
       if (widget.targetMistakeBook) {
-        final stats =
-            await widget.controller.mistakeRepo.recordImportedMistakes(
-          [
-            ...toInsert.map((q) => q.id),
-            ...overwrittenIds,
-            ...skippedDuplicateIds,
-          ],
-          now: now,
-        );
-        final parts = <String>['已导入错题本'];
-        if (stats.added > 0) parts.add('新增错题 ${stats.added} 道');
-        if (stats.reactivated > 0) parts.add('重激活 ${stats.reactivated} 道');
-        if (stats.alreadyActive > 0) {
-          parts.add('更新活跃 ${stats.alreadyActive} 道');
+        final stats = result.mistakeStats ??
+            (added: 0, reactivated: 0, alreadyActive: 0);
+        final totalMistakes =
+            stats.added + stats.reactivated + stats.alreadyActive;
+        if (totalMistakes == 0) {
+          summary = '未找到可导入错题本的已有题目（可能已被删除）';
+        } else {
+          final parts = <String>['已导入错题本'];
+          if (stats.added > 0) parts.add('新增错题 ${stats.added} 道');
+          if (stats.reactivated > 0) parts.add('重激活 ${stats.reactivated} 道');
+          if (stats.alreadyActive > 0) {
+            parts.add('更新活跃 ${stats.alreadyActive} 道');
+          }
+          if (saveInBank && toInsert.isNotEmpty) {
+            parts.add('同步入库 ${toInsert.length} 道新题');
+          }
+          if (overwrittenIds.isNotEmpty) {
+            parts.add('覆盖更新 ${overwrittenIds.length} 道');
+          }
+          summary = parts.join('，');
         }
-        if (saveInBank && toInsert.isNotEmpty) {
-          parts.add('同步入库 ${toInsert.length} 道新题');
-        }
-        if (overwrittenIds.isNotEmpty) {
-          parts.add('覆盖更新 ${overwrittenIds.length} 道');
-        }
-        summary = parts.join('，');
       } else {
         final parts = <String>['已入库 ${toInsert.length} 道新题'];
         if (toOverwrite.isNotEmpty) {
@@ -1052,7 +1051,7 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
                 Icon(Icons.auto_awesome, size: 42, color: scheme.primary),
                 const SizedBox(height: 14),
                 Text(
-                  '正在整理题目…',
+                  widget.targetMistakeBook ? '正在整理错题…' : '正在整理题目…',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -1281,7 +1280,7 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
                 style: TextStyle(fontWeight: FontWeight.w600),
               ),
               subtitle: Text(
-                '关闭时仅保存在错题本，不影响正式题库总数，可在错题详情页随时一键转入正式题库。',
+                '关闭时仅保存在错题本，不影响正式题库总数，可在错题详情页随时一键转入正式题库；开启时仅对新增与覆盖更新的题目生效（跳过重复不改变原题库归属）。',
                 style: TextStyle(
                   fontSize: 12,
                   color: scheme.onSurfaceVariant,
@@ -1333,6 +1332,7 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
               candidate: _candidates[i],
               moduleName:
                   widget.controller.moduleNameFor(_candidates[i].moduleId),
+              targetMistakeBook: widget.targetMistakeBook,
               onEdit: () => _editCandidate(i),
               onToggleExclude: () => _toggleCandidateExcluded(i),
               onResolutionChanged: (r) => _setCandidateResolution(i, r),
@@ -1349,23 +1349,34 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
 
     final active = _candidates.where((c) => !c.excluded).toList();
     final blockedCount = active.where((c) => c.hasOptionError).length;
-    final importableCount = active
-        .where(
-          (c) => !(c.duplicateKind == DuplicateKind.exactContent &&
-              c.resolution == ImportResolution.skip),
-        )
-        .length;
-    final skippedActionableCount = widget.targetMistakeBook
-        ? active
-            .where(
-              (c) =>
-                  c.duplicateKind == DuplicateKind.exactContent &&
-                  c.resolution == ImportResolution.skip &&
-                  (c.duplicateQuestionId ?? '').isNotEmpty,
-            )
-            .length
-        : 0;
-    final actionCount = importableCount + skippedActionableCount;
+    final int actionCount;
+    if (widget.targetMistakeBook) {
+      var newCount = 0;
+      final uniqueTargetDupIds = <String>{};
+      for (final c in active) {
+        final isExactDup = c.duplicateKind == DuplicateKind.exactContent;
+        final dupId = c.duplicateQuestionId ?? '';
+        if (isExactDup &&
+            (c.resolution == ImportResolution.skip ||
+                c.resolution == ImportResolution.overwrite)) {
+          if (dupId.isNotEmpty) {
+            uniqueTargetDupIds.add(dupId);
+          } else if (c.resolution == ImportResolution.overwrite) {
+            newCount++;
+          }
+        } else {
+          newCount++;
+        }
+      }
+      actionCount = newCount + uniqueTargetDupIds.length;
+    } else {
+      actionCount = active
+          .where(
+            (c) => !(c.duplicateKind == DuplicateKind.exactContent &&
+                c.resolution == ImportResolution.skip),
+          )
+          .length;
+    }
 
     final canCommit = !_isCommitting && blockedCount == 0 && actionCount > 0;
 
@@ -1466,6 +1477,7 @@ class _CandidatePreviewCard extends StatelessWidget {
     required this.index,
     required this.candidate,
     required this.moduleName,
+    this.targetMistakeBook = false,
     required this.onEdit,
     required this.onToggleExclude,
     required this.onResolutionChanged,
@@ -1474,6 +1486,7 @@ class _CandidatePreviewCard extends StatelessWidget {
   final int index;
   final ParsedCandidateQuestion candidate;
   final String moduleName;
+  final bool targetMistakeBook;
   final VoidCallback onEdit;
   final VoidCallback onToggleExclude;
   final ValueChanged<ImportResolution> onResolutionChanged;
@@ -1612,7 +1625,9 @@ class _CandidatePreviewCard extends StatelessWidget {
               if (isBlocked) ...[
                 const SizedBox(height: 6),
                 Text(
-                  '该题仅解析到 ${candidate.options.length} 个选项，无法直接入库，请编辑补充至少 2 个选项或排除。',
+                  targetMistakeBook
+                      ? '该题仅解析到 ${candidate.options.length} 个选项，无法直接导入错题本，请编辑补充至少 2 个选项或排除。'
+                      : '该题仅解析到 ${candidate.options.length} 个选项，无法直接入库，请编辑补充至少 2 个选项或排除。',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,

@@ -594,6 +594,9 @@ D. 答案丁
     expect(find.text('编辑题目'), findsOneWidget);
 
     await tester.pageBack();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
     await tester.pumpAndSettle();
     expect(
       tester.widget<TextField>(find.byType(TextField).first).controller!.text,
@@ -602,6 +605,7 @@ D. 答案丁
 
     // Open editor again, update stem and select answer A, then save.
     await tester.tap(find.byTooltip('编辑题目'));
+    await pumpUntilFound(tester, find.text('保存修改'));
     await tester.pumpAndSettle();
 
     final stemField = find.byType(TextFormField).first;
@@ -965,5 +969,182 @@ D. 答案丁
     );
     expect(find.textContaining('按普通题库模式入库'), findsOneWidget);
     expect(find.textContaining('不会自动加入错题本'), findsOneWidget);
+  });
+
+  testWidgets(
+      'ExamResultScreen keeps 仅错题本 badge for deleted mistake-only imported snapshot and 未入正式题库 for deleted AI snapshot',
+      (WidgetTester tester) async {
+    const opts = [
+      QuestionOption(key: 'A', text: '选项A'),
+      QuestionOption(key: 'B', text: '选项B'),
+      QuestionOption(key: 'C', text: '选项C'),
+      QuestionOption(key: 'D', text: '选项D'),
+    ];
+    await tester.runAsync(() async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final paper = ExamPaper(
+        id: 'paper_deleted_badges',
+        title: '已删除来源徽章卷',
+        config: const ExamConfig(),
+        items: const [
+          ExamItemSnapshot(
+            questionId: 'q_deleted_imp',
+            type: QuestionType.single,
+            stem: '已删除导入错题快照',
+            options: opts,
+            optionOrder: ['A', 'B', 'C', 'D'],
+            correctAnswers: ['A'],
+            explanation: '解析',
+            moduleId: 'mod_mayuan',
+            moduleName: '马原',
+            knowledgePoints: ['物质观'],
+            score: 1.0,
+            source: QuestionSource.imported,
+            answerSource: AnswerSource.provided,
+            inBankAtCreation: false,
+          ),
+          ExamItemSnapshot(
+            questionId: 'q_deleted_ai',
+            type: QuestionType.single,
+            stem: '已删除AI临时题快照',
+            options: opts,
+            optionOrder: ['A', 'B', 'C', 'D'],
+            correctAnswers: ['A'],
+            explanation: '解析',
+            moduleId: 'mod_mayuan',
+            moduleName: '马原',
+            knowledgePoints: ['物质观'],
+            score: 1.0,
+            source: QuestionSource.aiGenerated,
+            answerSource: AnswerSource.provided,
+            inBankAtCreation: false,
+          ),
+        ],
+        answers: const {
+          'q_deleted_imp': ['B'],
+          'q_deleted_ai': ['B'],
+        },
+        flaggedIds: const [],
+        status: ExamPaperStatus.submitted,
+        totalScore: 0,
+        maxScore: 2,
+        elapsedSeconds: 20,
+        createdAt: now - 1000,
+        submittedAt: now,
+      );
+      await controller.examRepo.savePaper(paper);
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: ExamResultScreen(
+          controller: controller,
+          paperId: 'paper_deleted_badges',
+        ),
+      ),
+    );
+    await pumpUntilFound(tester, find.text('正确率'));
+    await tester.pumpAndSettle();
+
+    await scrollIntoView(tester, find.text('已删除导入错题快照'));
+    final impCard = find.ancestor(
+      of: find.text('已删除导入错题快照'),
+      matching: find.byType(Card),
+    );
+    expect(
+      find.descendant(of: impCard, matching: find.text('仅错题本')),
+      findsOneWidget,
+    );
+
+    await scrollIntoView(tester, find.text('已删除AI临时题快照'));
+    final aiCard = find.ancestor(
+      of: find.text('已删除AI临时题快照'),
+      matching: find.byType(Card),
+    );
+    expect(
+      find.descendant(of: aiCard, matching: find.text('未入正式题库')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'ImportFlowScreen(targetMistakeBook: true) deduplicates bottom-bar count for identical duplicates and reports zero-count message when concurrently deleted',
+      (WidgetTester tester) async {
+    const opts = [
+      QuestionOption(key: 'A', text: '甲'),
+      QuestionOption(key: 'B', text: '乙'),
+      QuestionOption(key: 'C', text: '丙'),
+      QuestionOption(key: 'D', text: '丁'),
+    ];
+    await tester.runAsync(() async {
+      await seedQuestion(
+        id: 'q_dup_target',
+        packId: DatabaseHelper.mistakeImportPackId,
+        stem: '重复目标并发删除测试题干是什么？',
+        options: opts,
+        inBank: false,
+      );
+      await controller.refreshDashboard();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => Navigator.of(context).push<bool>(
+                MaterialPageRoute<bool>(
+                  builder: (_) => ImportFlowScreen(
+                    controller: controller,
+                    initialPasteMode: true,
+                    targetMistakeBook: true,
+                  ),
+                ),
+              ),
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+
+    const dupRaw = '''
+1. 重复目标并发删除测试题干是什么？
+A. 甲
+B. 乙
+C. 丙
+D. 丁
+答案：A
+
+2. 重复目标并发删除测试题干是什么？
+A. 甲
+B. 乙
+C. 丙
+D. 丁
+答案：A
+''';
+    await tester.enterText(find.byType(TextField).first, dupRaw);
+    await tester.pump();
+    await scrollIntoView(tester, find.text('开始整理'));
+    await tester.tap(find.text('开始整理'));
+    await pumpUntilFound(tester, find.text('同时加入正式题库'));
+    await tester.pumpAndSettle();
+
+    // Two candidates match the same DB question ID -> deduplicated button count is 1.
+    expect(find.text('确认导入错题本（1 道）'), findsOneWidget);
+
+    // Delete the existing DB question right before committing.
+    await tester.runAsync(() => controller.questionRepo.deleteQuestion('q_dup_target'));
+
+    await tester.tap(find.text('确认导入错题本（1 道）'));
+    await pumpUntilFound(tester, find.text('未找到可导入错题本的已有题目（可能已被删除）'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('未找到可导入错题本的已有题目（可能已被删除）'), findsOneWidget);
   });
 }

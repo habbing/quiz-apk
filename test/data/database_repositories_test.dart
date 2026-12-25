@@ -1242,4 +1242,83 @@ void main() {
 
     expect(await mistakeRepo.getByQuestionId('q_nonexistent'), isNull);
   });
+
+  test(
+      'commitImportBatch commits pack, inserts, overwrites, and mistakes atomically and rolls back on failure',
+      () async {
+    final existingFormal = _makeQuestion(
+      id: 'q_batch_formal',
+      packId: 'pack_existing',
+      moduleId: moduleIds['马原']!,
+      stem: '批次原子覆盖题',
+      explanation: '旧解析',
+      inBank: true,
+    );
+    await questionRepo.createPack(
+      const QuestionPack(
+        id: 'pack_existing',
+        name: '已有正式包',
+        sourceType: 'import',
+        createdAt: 100,
+      ),
+    );
+    await questionRepo.insertQuestions([existingFormal]);
+
+    final newQ = _makeQuestion(
+      id: 'q_batch_new',
+      packId: 'pack_batch_ok',
+      moduleId: moduleIds['马原']!,
+      stem: '批次新增题',
+      inBank: true,
+    );
+    final overwriteQ = existingFormal.copyWith(
+      id: 'q_temp_overwrite_id',
+      packId: DatabaseHelper.mistakeImportPackId,
+      inBank: false,
+      explanation: '新解析',
+    );
+    final okResult = await questionRepo.commitImportBatch(
+      pack: const QuestionPack(
+        id: 'pack_batch_ok',
+        name: '原子导入包',
+        sourceType: 'mistake_paste',
+        createdAt: 200,
+      ),
+      toInsert: [newQ],
+      toOverwrite: [overwriteQ],
+      recordMistakes: true,
+      now: 5000,
+    );
+    expect(okResult.overwrittenIds, ['q_batch_formal']);
+    expect(okResult.mistakeStats, (added: 2, reactivated: 0, alreadyActive: 0));
+    expect((await questionRepo.getPacks()).map((p) => p.id).toSet(),
+        {'pack_existing', 'pack_batch_ok'});
+    final updatedFormal = await questionRepo.getQuestionById('q_batch_formal');
+    expect(updatedFormal!.inBank, isTrue);
+    expect(updatedFormal.packId, 'pack_existing');
+    expect(updatedFormal.explanation, '新解析');
+    expect(await mistakeRepo.getByQuestionId('q_batch_new'), isNotNull);
+    expect(await mistakeRepo.getByQuestionId('q_batch_formal'), isNotNull);
+
+    // Trigger rollback via duplicate primary key in toInsert.
+    final badPack = const QuestionPack(
+      id: 'pack_should_rollback',
+      name: '应回滚批次',
+      sourceType: 'mistake_paste',
+      createdAt: 300,
+    );
+    await expectLater(
+      questionRepo.commitImportBatch(
+        pack: badPack,
+        toInsert: [newQ],
+        recordMistakes: true,
+        now: 6000,
+      ),
+      throwsA(isA<DatabaseException>()),
+    );
+    expect(
+      (await questionRepo.getPacks()).any((p) => p.id == badPack.id),
+      isFalse,
+    );
+  });
 }

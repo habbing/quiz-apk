@@ -169,7 +169,8 @@ class AiImportOrganizer {
       );
     }
 
-    final useDirectMode = forceAiDirect ||
+    final useDirectMode =
+        forceAiDirect ||
         localResult.recommendAiDirectParse ||
         localResult.questions.isEmpty;
 
@@ -699,9 +700,9 @@ class AiImportOrganizer {
         );
         if (shouldPause) {
           final annotated = await annotateDuplicates(
-          items,
-          inBankOnly: duplicateInBankOnly,
-        );
+            items,
+            inBankOnly: duplicateInBankOnly,
+          );
           return ImportPreviewResult(
             candidates: annotated,
             enrichedCount: annotated.where((c) => c.aiEnriched).length,
@@ -716,9 +717,9 @@ class AiImportOrganizer {
 
     await sessionRepo.deleteImportJob(jobId);
     final annotated = await annotateDuplicates(
-          items,
-          inBankOnly: duplicateInBankOnly,
-        );
+      items,
+      inBankOnly: duplicateInBankOnly,
+    );
     return ImportPreviewResult(
       candidates: annotated,
       enrichedCount: annotated.where((c) => c.aiEnriched).length,
@@ -779,10 +780,7 @@ class AiImportOrganizer {
         );
       }
     } else {
-      throw const AiClientException(
-        'AI 返回的 JSON 结构不符合预期',
-        isRetryable: true,
-      );
+      throw const AiClientException('AI 返回的 JSON 结构不符合预期', isRetryable: true);
     }
 
     return [
@@ -817,7 +815,10 @@ class AiImportOrganizer {
     required _ModuleLookup moduleLookup,
   }) {
     final rawModule =
-        (patch['module'] ?? patch['moduleName'] ?? patch['suggestedModuleName'] ?? '')
+        (patch['module'] ??
+                patch['moduleName'] ??
+                patch['suggestedModuleName'] ??
+                '')
             .toString()
             .trim();
     final resolvedModule = moduleLookup.resolve(rawModule);
@@ -826,10 +827,12 @@ class AiImportOrganizer {
     final mergedKps = aiKps.isNotEmpty ? aiKps : original.knowledgePoints;
 
     final aiExplanation = (patch['explanation'] ?? '').toString().trim();
-    final mergedExplanation =
-        aiExplanation.isNotEmpty ? aiExplanation : original.explanation;
+    final mergedExplanation = aiExplanation.isNotEmpty
+        ? aiExplanation
+        : original.explanation;
 
-    final hasProvidedAnswer = original.correctAnswers.isNotEmpty &&
+    final hasProvidedAnswer =
+        original.correctAnswers.isNotEmpty &&
         original.answerSource != AnswerSource.missing;
     var finalAnswers = original.correctAnswers;
     var finalAnswerSource = original.answerSource;
@@ -864,8 +867,9 @@ class AiImportOrganizer {
       answerSource: finalAnswerSource,
       explanation: mergedExplanation,
       moduleId: resolvedModule.id,
-      suggestedModuleName:
-          rawModule.isNotEmpty ? rawModule : resolvedModule.name,
+      suggestedModuleName: rawModule.isNotEmpty
+          ? rawModule
+          : resolvedModule.name,
       knowledgePoints: mergedKps,
       aiEnriched: true,
       contentHash: computeContentHash(
@@ -883,7 +887,10 @@ class AiImportOrganizer {
     required int updatedAt,
   }) {
     final rawModule =
-        (patch['module'] ?? patch['moduleName'] ?? patch['suggestedModuleName'] ?? '')
+        (patch['module'] ??
+                patch['moduleName'] ??
+                patch['suggestedModuleName'] ??
+                '')
             .toString()
             .trim();
     final resolvedModule = rawModule.isNotEmpty
@@ -894,10 +901,12 @@ class AiImportOrganizer {
     final mergedKps = aiKps.isNotEmpty ? aiKps : original.knowledgePoints;
 
     final aiExplanation = (patch['explanation'] ?? '').toString().trim();
-    final mergedExplanation =
-        aiExplanation.isNotEmpty ? aiExplanation : original.explanation;
+    final mergedExplanation = aiExplanation.isNotEmpty
+        ? aiExplanation
+        : original.explanation;
 
-    final hasExistingAnswer = original.correctAnswers.isNotEmpty &&
+    final hasExistingAnswer =
+        original.correctAnswers.isNotEmpty &&
         original.answerSource != AnswerSource.missing;
     var finalAnswers = original.correctAnswers;
     var finalAnswerSource = original.answerSource;
@@ -916,8 +925,9 @@ class AiImportOrganizer {
       }
     }
 
-    final finalType =
-        finalAnswers.length > 1 ? QuestionType.multiple : original.type;
+    final finalType = finalAnswers.length > 1
+        ? QuestionType.multiple
+        : original.type;
 
     return original.copyWith(
       type: finalType,
@@ -983,8 +993,9 @@ class AiImportOrganizer {
       correctAnswers: validAnswers,
       explanation: explanation,
       moduleId: resolvedModule.id,
-      suggestedModuleName:
-          rawModule.isNotEmpty ? rawModule : resolvedModule.name,
+      suggestedModuleName: rawModule.isNotEmpty
+          ? rawModule
+          : resolvedModule.name,
       knowledgePoints: knowledgePoints,
       answerSource: answerSource,
       aiEnriched: true,
@@ -1121,13 +1132,9 @@ class AiImportOrganizer {
 
 class _ModuleLookup {
   _ModuleLookup(List<PoliticsModule> modules)
-      : _byName = {
-          for (final m in modules) m.name.trim(): m,
-        },
-        _byId = {
-          for (final m in modules) m.id: m,
-        },
-        _fallback = _pickFallback(modules);
+    : _byName = {for (final m in modules) m.name.trim(): m},
+      _byId = {for (final m in modules) m.id: m},
+      _fallback = _pickFallback(modules);
 
   final Map<String, PoliticsModule> _byName;
   final Map<String, PoliticsModule> _byId;

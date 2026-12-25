@@ -194,13 +194,13 @@ class _BankScreenState extends State<BankScreen> {
     if (_isPickingFile) return;
     setState(() => _isPickingFile = true);
     try {
-      await pickAndLaunchFileImport(
+      final imported = await pickAndLaunchFileImport(
         context,
         controller: widget.controller,
         targetMistakeBook: false,
         onMessage: _showSnack,
       );
-      if (mounted) {
+      if (mounted && (imported || widget.controller.activeImportJob != null)) {
         await _refreshAll();
       }
     } finally {

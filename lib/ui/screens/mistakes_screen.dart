@@ -398,13 +398,13 @@ class _MistakesScreenState extends State<MistakesScreen> {
     if (_isPickingFile) return;
     setState(() => _isPickingFile = true);
     try {
-      await pickAndLaunchFileImport(
+      final imported = await pickAndLaunchFileImport(
         context,
         controller: widget.controller,
         targetMistakeBook: true,
         onMessage: _showSnack,
       );
-      if (mounted) {
+      if (mounted && imported) {
         await _refreshAll();
       }
     } finally {
@@ -415,7 +415,8 @@ class _MistakesScreenState extends State<MistakesScreen> {
   }
 
   Future<void> _openPasteMistakeImport() async {
-    await Navigator.of(context).push<bool>(
+    if (_isPickingFile) return;
+    final imported = await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(
         builder: (_) => ImportFlowScreen(
           controller: widget.controller,
@@ -424,7 +425,7 @@ class _MistakesScreenState extends State<MistakesScreen> {
         ),
       ),
     );
-    if (mounted) {
+    if (mounted && imported == true) {
       await _refreshAll();
     }
   }
@@ -532,7 +533,8 @@ class _MistakesScreenState extends State<MistakesScreen> {
                           vertical: 11,
                         ),
                       ),
-                      onPressed: _openPasteMistakeImport,
+                      onPressed:
+                          _isPickingFile ? null : _openPasteMistakeImport,
                       icon: const Icon(Icons.content_paste_outlined, size: 18),
                       label: const FittedBox(
                         fit: BoxFit.scaleDown,
