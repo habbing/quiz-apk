@@ -141,6 +141,7 @@ class AiImportOrganizer {
     required AppSettings settings,
     bool forceAiDirect = false,
     bool useAi = true,
+    bool duplicateInBankOnly = true,
     ImportCancellationToken? cancelToken,
     void Function(ImportProgress)? onProgress,
   }) async {
@@ -148,7 +149,10 @@ class AiImportOrganizer {
     final aiAvailable = useAi && settings.hasApiKey;
 
     if (!aiAvailable) {
-      final annotated = await annotateDuplicates(localResult.questions);
+      final annotated = await annotateDuplicates(
+        localResult.questions,
+        inBankOnly: duplicateInBankOnly,
+      );
       String? warning;
       if (annotated.isEmpty) {
         warning = '本地未能识别出题目；如需 AI 智能解析，请先在设置中配置 API Key。';
@@ -165,7 +169,8 @@ class AiImportOrganizer {
       );
     }
 
-    final useDirectMode = forceAiDirect ||
+    final useDirectMode =
+        forceAiDirect ||
         localResult.recommendAiDirectParse ||
         localResult.questions.isEmpty;
 
@@ -177,6 +182,7 @@ class AiImportOrganizer {
         settings: settings,
         initialCompletedChunks: 0,
         initialItems: const [],
+        duplicateInBankOnly: duplicateInBankOnly,
         cancelToken: cancelToken,
         onProgress: onProgress,
       );
@@ -185,6 +191,7 @@ class AiImportOrganizer {
     return _runMode1Enrichment(
       candidates: localResult.questions,
       settings: settings,
+      duplicateInBankOnly: duplicateInBankOnly,
       cancelToken: cancelToken,
       onProgress: onProgress,
     );
@@ -196,11 +203,15 @@ class AiImportOrganizer {
   Future<ImportPreviewResult> resumeImportJob({
     required ImportJob job,
     required AppSettings settings,
+    bool duplicateInBankOnly = true,
     ImportCancellationToken? cancelToken,
     void Function(ImportProgress)? onProgress,
   }) async {
     if (!settings.hasApiKey) {
-      final annotated = await annotateDuplicates(job.parsedItems);
+      final annotated = await annotateDuplicates(
+        job.parsedItems,
+        inBankOnly: duplicateInBankOnly,
+      );
       return ImportPreviewResult(
         candidates: annotated,
         enrichedCount: annotated.where((c) => c.aiEnriched).length,
@@ -217,6 +228,7 @@ class AiImportOrganizer {
       settings: settings,
       initialCompletedChunks: job.completedChunks,
       initialItems: job.parsedItems,
+      duplicateInBankOnly: duplicateInBankOnly,
       cancelToken: cancelToken,
       onProgress: onProgress,
     );
@@ -331,12 +343,14 @@ class AiImportOrganizer {
     return (enriched: enriched, failed: failed);
   }
 
-  /// Checks formal bank questions (`in_bank = 1`) for exact-content and
-  /// stem-only duplicates, explicitly setting `ImportResolution.skip` for
-  /// exact matches and `ImportResolution.keepBoth` for stem-only warnings.
+  /// Checks bank questions (or all questions when [inBankOnly] is `false`) for
+  /// exact-content and stem-only duplicates, explicitly setting
+  /// `ImportResolution.skip` for exact matches and `ImportResolution.keepBoth`
+  /// for stem-only warnings.
   Future<List<ParsedCandidateQuestion>> annotateDuplicates(
-    List<ParsedCandidateQuestion> candidates,
-  ) async {
+    List<ParsedCandidateQuestion> candidates, {
+    bool inBankOnly = true,
+  }) async {
     if (candidates.isEmpty) return const [];
 
     final normalizedCandidates = [
@@ -357,11 +371,11 @@ class AiImportOrganizer {
 
     final exactMatches = await questionRepo.findByContentHashes(
       normalizedCandidates.map((c) => c.contentHash),
-      inBankOnly: true,
+      inBankOnly: inBankOnly,
     );
     final stemMatches = await questionRepo.findByNormalizedStems(
       normalizedCandidates.map((c) => c.normalizedStem),
-      inBankOnly: true,
+      inBankOnly: inBankOnly,
     );
 
     return [
@@ -395,6 +409,7 @@ class AiImportOrganizer {
   Future<ImportPreviewResult> _runMode1Enrichment({
     required List<ParsedCandidateQuestion> candidates,
     required AppSettings settings,
+    bool duplicateInBankOnly = true,
     ImportCancellationToken? cancelToken,
     void Function(ImportProgress)? onProgress,
   }) async {
@@ -495,7 +510,10 @@ class AiImportOrganizer {
       );
     }
 
-    final annotated = await annotateDuplicates(working);
+    final annotated = await annotateDuplicates(
+      working,
+      inBankOnly: duplicateInBankOnly,
+    );
     final enrichedCount = annotated.where((c) => c.aiEnriched).length;
     final unenrichedCount = annotated.length - enrichedCount;
 
@@ -523,6 +541,7 @@ class AiImportOrganizer {
     required AppSettings settings,
     required int initialCompletedChunks,
     required List<ParsedCandidateQuestion> initialItems,
+    bool duplicateInBankOnly = true,
     ImportCancellationToken? cancelToken,
     void Function(ImportProgress)? onProgress,
   }) async {
@@ -546,7 +565,10 @@ class AiImportOrganizer {
 
     if (safeStart >= chunks.length) {
       await sessionRepo.deleteImportJob(jobId);
-      final annotated = await annotateDuplicates(items);
+      final annotated = await annotateDuplicates(
+        items,
+        inBankOnly: duplicateInBankOnly,
+      );
       return ImportPreviewResult(
         candidates: annotated,
         enrichedCount: annotated.where((c) => c.aiEnriched).length,
@@ -587,7 +609,10 @@ class AiImportOrganizer {
             updatedAt: DateTime.now().millisecondsSinceEpoch,
           ),
         );
-        final annotated = await annotateDuplicates(items);
+        final annotated = await annotateDuplicates(
+          items,
+          inBankOnly: duplicateInBankOnly,
+        );
         return ImportPreviewResult(
           candidates: annotated,
           enrichedCount: annotated.where((c) => c.aiEnriched).length,
@@ -623,7 +648,10 @@ class AiImportOrganizer {
           ),
         );
         final message = e is AiClientException ? e.message : e.toString();
-        final annotated = await annotateDuplicates(items);
+        final annotated = await annotateDuplicates(
+          items,
+          inBankOnly: duplicateInBankOnly,
+        );
         final warning = cancelToken?.isCancelled == true
             ? '已暂停 AI 解析（已完成 $chunkIndex/${chunks.length} 段），可随时继续导入。'
             : 'AI 解析第 ${chunkIndex + 1}/${chunks.length} 段失败（$message），已保存进度，可随时继续导入。';
@@ -671,7 +699,10 @@ class AiImportOrganizer {
           ),
         );
         if (shouldPause) {
-          final annotated = await annotateDuplicates(items);
+          final annotated = await annotateDuplicates(
+            items,
+            inBankOnly: duplicateInBankOnly,
+          );
           return ImportPreviewResult(
             candidates: annotated,
             enrichedCount: annotated.where((c) => c.aiEnriched).length,
@@ -685,7 +716,10 @@ class AiImportOrganizer {
     }
 
     await sessionRepo.deleteImportJob(jobId);
-    final annotated = await annotateDuplicates(items);
+    final annotated = await annotateDuplicates(
+      items,
+      inBankOnly: duplicateInBankOnly,
+    );
     return ImportPreviewResult(
       candidates: annotated,
       enrichedCount: annotated.where((c) => c.aiEnriched).length,
@@ -746,10 +780,7 @@ class AiImportOrganizer {
         );
       }
     } else {
-      throw const AiClientException(
-        'AI 返回的 JSON 结构不符合预期',
-        isRetryable: true,
-      );
+      throw const AiClientException('AI 返回的 JSON 结构不符合预期', isRetryable: true);
     }
 
     return [
@@ -784,7 +815,10 @@ class AiImportOrganizer {
     required _ModuleLookup moduleLookup,
   }) {
     final rawModule =
-        (patch['module'] ?? patch['moduleName'] ?? patch['suggestedModuleName'] ?? '')
+        (patch['module'] ??
+                patch['moduleName'] ??
+                patch['suggestedModuleName'] ??
+                '')
             .toString()
             .trim();
     final resolvedModule = moduleLookup.resolve(rawModule);
@@ -793,10 +827,12 @@ class AiImportOrganizer {
     final mergedKps = aiKps.isNotEmpty ? aiKps : original.knowledgePoints;
 
     final aiExplanation = (patch['explanation'] ?? '').toString().trim();
-    final mergedExplanation =
-        aiExplanation.isNotEmpty ? aiExplanation : original.explanation;
+    final mergedExplanation = aiExplanation.isNotEmpty
+        ? aiExplanation
+        : original.explanation;
 
-    final hasProvidedAnswer = original.correctAnswers.isNotEmpty &&
+    final hasProvidedAnswer =
+        original.correctAnswers.isNotEmpty &&
         original.answerSource != AnswerSource.missing;
     var finalAnswers = original.correctAnswers;
     var finalAnswerSource = original.answerSource;
@@ -831,8 +867,9 @@ class AiImportOrganizer {
       answerSource: finalAnswerSource,
       explanation: mergedExplanation,
       moduleId: resolvedModule.id,
-      suggestedModuleName:
-          rawModule.isNotEmpty ? rawModule : resolvedModule.name,
+      suggestedModuleName: rawModule.isNotEmpty
+          ? rawModule
+          : resolvedModule.name,
       knowledgePoints: mergedKps,
       aiEnriched: true,
       contentHash: computeContentHash(
@@ -850,7 +887,10 @@ class AiImportOrganizer {
     required int updatedAt,
   }) {
     final rawModule =
-        (patch['module'] ?? patch['moduleName'] ?? patch['suggestedModuleName'] ?? '')
+        (patch['module'] ??
+                patch['moduleName'] ??
+                patch['suggestedModuleName'] ??
+                '')
             .toString()
             .trim();
     final resolvedModule = rawModule.isNotEmpty
@@ -861,10 +901,12 @@ class AiImportOrganizer {
     final mergedKps = aiKps.isNotEmpty ? aiKps : original.knowledgePoints;
 
     final aiExplanation = (patch['explanation'] ?? '').toString().trim();
-    final mergedExplanation =
-        aiExplanation.isNotEmpty ? aiExplanation : original.explanation;
+    final mergedExplanation = aiExplanation.isNotEmpty
+        ? aiExplanation
+        : original.explanation;
 
-    final hasExistingAnswer = original.correctAnswers.isNotEmpty &&
+    final hasExistingAnswer =
+        original.correctAnswers.isNotEmpty &&
         original.answerSource != AnswerSource.missing;
     var finalAnswers = original.correctAnswers;
     var finalAnswerSource = original.answerSource;
@@ -883,8 +925,9 @@ class AiImportOrganizer {
       }
     }
 
-    final finalType =
-        finalAnswers.length > 1 ? QuestionType.multiple : original.type;
+    final finalType = finalAnswers.length > 1
+        ? QuestionType.multiple
+        : original.type;
 
     return original.copyWith(
       type: finalType,
@@ -950,8 +993,9 @@ class AiImportOrganizer {
       correctAnswers: validAnswers,
       explanation: explanation,
       moduleId: resolvedModule.id,
-      suggestedModuleName:
-          rawModule.isNotEmpty ? rawModule : resolvedModule.name,
+      suggestedModuleName: rawModule.isNotEmpty
+          ? rawModule
+          : resolvedModule.name,
       knowledgePoints: knowledgePoints,
       answerSource: answerSource,
       aiEnriched: true,
@@ -1088,13 +1132,9 @@ class AiImportOrganizer {
 
 class _ModuleLookup {
   _ModuleLookup(List<PoliticsModule> modules)
-      : _byName = {
-          for (final m in modules) m.name.trim(): m,
-        },
-        _byId = {
-          for (final m in modules) m.id: m,
-        },
-        _fallback = _pickFallback(modules);
+    : _byName = {for (final m in modules) m.name.trim(): m},
+      _byId = {for (final m in modules) m.id: m},
+      _fallback = _pickFallback(modules);
 
   final Map<String, PoliticsModule> _byName;
   final Map<String, PoliticsModule> _byId;

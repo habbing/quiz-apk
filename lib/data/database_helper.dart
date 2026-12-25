@@ -21,6 +21,7 @@ class DatabaseHelper {
 
   static const String fallbackModuleId = 'mod_other';
   static const String fallbackModuleName = '其他/未分类';
+  static const String mistakeImportPackId = 'pack_mistake_import';
 
   static const List<PoliticsModule> defaultModules = [
     PoliticsModule(id: 'mod_mayuan', name: '马原', sortOrder: 0, isBuiltin: true),

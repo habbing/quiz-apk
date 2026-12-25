@@ -1,20 +1,15 @@
 import 'dart:async';
-import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import '../../data/database_helper.dart';
 import '../../models/import_job.dart';
 import '../../models/module.dart';
 import '../../models/question.dart';
 import '../../services/ai_import_organizer.dart';
-import '../../services/text_extractor.dart';
 import '../../state/app_controller.dart';
 import '../theme.dart';
+import '../widgets/import_file_launcher.dart';
 import 'import_flow_screen.dart';
 import 'question_edit_screen.dart';
 
@@ -198,123 +193,17 @@ class _BankScreenState extends State<BankScreen> {
   Future<void> _pickAndImportFile() async {
     if (_isPickingFile) return;
     setState(() => _isPickingFile = true);
-    File? tempPdfFile;
     try {
-      final picked = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: const ['txt', 'md', 'docx', 'pdf', 'csv', 'json'],
-        dialogTitle: '选择题库文件',
+      final imported = await pickAndLaunchFileImport(
+        context,
+        controller: widget.controller,
+        targetMistakeBook: false,
+        onMessage: _showSnack,
       );
-      if (picked == null || !mounted) return;
-
-      final fileName = picked.name;
-      final ext = (picked.extension ?? p.extension(fileName).replaceFirst('.', ''))
-          .toLowerCase();
-
-      if (ext == 'doc') {
-        _showSnack('暂不支持旧版 .doc 格式，请先另存为 .docx、.pdf 或 .txt 后再导入。');
-        return;
-      }
-
-      String rawText = '';
-      List<ParsedCandidateQuestion>? structured;
-
-      if (ext == 'pdf') {
-        String? pdfPath = picked.path;
-        final needsTempPdfCopy = pdfPath == null ||
-            pdfPath.isEmpty ||
-            pdfPath.toLowerCase().startsWith('content://') ||
-            p.extension(pdfPath).toLowerCase() != '.pdf';
-        if (needsTempPdfCopy) {
-          final bytes = await picked.readAsBytes();
-          final tempDir = await getTemporaryDirectory();
-          tempPdfFile = File(
-            p.join(
-              tempDir.path,
-              'import_${DateTime.now().microsecondsSinceEpoch}.pdf',
-            ),
-          );
-          await tempPdfFile.writeAsBytes(bytes, flush: true);
-          pdfPath = tempPdfFile.path;
-        }
-        rawText = await widget.controller.textExtractor
-            .extractFromFilePath(pdfPath);
-      } else {
-        final bytes = await picked.readAsBytes();
-        if (ext == 'csv' || ext == 'json') {
-          structured = widget.controller.textExtractor.tryExtractStructuredRows(
-            fileName: fileName,
-            bytes: bytes,
-          );
-        }
-        rawText = await widget.controller.textExtractor.extractFromBytes(
-          fileName: fileName,
-          bytes: bytes,
-        );
-      }
-
-      if (!mounted) return;
-      if ((structured == null || structured.isEmpty) && rawText.trim().isEmpty) {
-        _showSnack('文件内容为空，未提取到可导入文本。');
-        return;
-      }
-
-      await Navigator.of(context).push<bool>(
-        MaterialPageRoute<bool>(
-          builder: (_) => ImportFlowScreen(
-            controller: widget.controller,
-            initialSourceName: fileName,
-            initialRawText: rawText,
-            initialStructuredCandidates:
-                (structured != null && structured.isNotEmpty)
-                    ? structured
-                    : null,
-          ),
-        ),
-      );
-      if (mounted) {
+      if (mounted && (imported || widget.controller.activeImportJob != null)) {
         await _refreshAll();
       }
-    } on ScannedPdfNotSupportedException catch (e) {
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('暂不支持扫描版 PDF'),
-          content: Text(e.message),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('知道了'),
-            ),
-          ],
-        ),
-      );
-    } on UnsupportedError catch (e) {
-      if (!mounted) return;
-      _showSnack(e.message ?? '不支持该文件格式');
-    } on FormatException catch (e) {
-      if (!mounted) return;
-      _showSnack(e.message);
-    } on PlatformException catch (e) {
-      if (!mounted) return;
-      _showSnack(e.message ?? '文件读取失败，请重试');
-    } on MissingPluginException {
-      if (!mounted) return;
-      _showSnack('当前环境不支持读取该文件类型，请使用粘贴文字或文本文件导入。');
-    } catch (e) {
-      if (!mounted) return;
-      _showSnack('文件导入失败：$e');
     } finally {
-      if (tempPdfFile != null) {
-        try {
-          if (await tempPdfFile.exists()) {
-            await tempPdfFile.delete();
-          }
-        } catch (_) {
-          // Ignore temp cleanup failures.
-        }
-      }
       if (mounted) {
         setState(() => _isPickingFile = false);
       }

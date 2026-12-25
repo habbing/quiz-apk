@@ -212,4 +212,141 @@ class MistakeRepository {
       whereArgs: [qId],
     );
   }
+
+  static const int _sqlInChunkSize = 500;
+
+  static Iterable<List<T>> _chunks<T>(List<T> items, int size) sync* {
+    for (var i = 0; i < items.length; i += size) {
+      final end = (i + size < items.length) ? i + size : items.length;
+      yield items.sublist(i, end);
+    }
+  }
+
+  /// Inserts or reactivates mistake records for directly imported [questionIds]
+  /// inside an existing [txn] using batched lookups and writes.
+  ///
+  /// Duplicate IDs in [questionIds] are processed once, and IDs absent from
+  /// `questions` are skipped to avoid foreign-key violations.
+  static Future<({int added, int reactivated, int alreadyActive})>
+      recordImportedMistakesInTxn(
+    Transaction txn,
+    Iterable<String> questionIds, {
+    int? now,
+  }) async {
+    final uniqueIds = questionIds.where((id) => id.isNotEmpty).toSet().toList();
+    if (uniqueIds.isEmpty) {
+      return (added: 0, reactivated: 0, alreadyActive: 0);
+    }
+
+    final existingQuestionIds = <String>{};
+    for (final chunk in _chunks(uniqueIds, _sqlInChunkSize)) {
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await txn.query(
+        DatabaseHelper.tableQuestions,
+        columns: const ['id'],
+        where: 'id IN ($placeholders)',
+        whereArgs: chunk,
+      );
+      for (final row in rows) {
+        final id = row['id'] as String?;
+        if (id != null && id.isNotEmpty) {
+          existingQuestionIds.add(id);
+        }
+      }
+    }
+
+    final validIds = [
+      for (final id in uniqueIds)
+        if (existingQuestionIds.contains(id)) id,
+    ];
+    if (validIds.isEmpty) {
+      return (added: 0, reactivated: 0, alreadyActive: 0);
+    }
+
+    final existingMistakes = <String, MistakeRecord>{};
+    for (final chunk in _chunks(validIds, _sqlInChunkSize)) {
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await txn.query(
+        DatabaseHelper.tableMistakeRecords,
+        where: 'question_id IN ($placeholders)',
+        whereArgs: chunk,
+      );
+      for (final row in rows) {
+        final record = MistakeRecord.fromMap(row);
+        existingMistakes[record.questionId] = record;
+      }
+    }
+
+    final ts = now ?? DateTime.now().millisecondsSinceEpoch;
+    final batch = txn.batch();
+    var added = 0;
+    var reactivated = 0;
+    var alreadyActive = 0;
+
+    for (final qId in validIds) {
+      final existing = existingMistakes[qId];
+      if (existing == null) {
+        final record = MistakeRecord(
+          questionId: qId,
+          wrongCount: 1,
+          correctStreak: 0,
+          lastWrongChoices: const [],
+          status: MistakeStatus.active,
+          note: '',
+          aiDeepAnalysis: '',
+          firstWrongAt: ts,
+          lastWrongAt: ts,
+        );
+        batch.insert(
+          DatabaseHelper.tableMistakeRecords,
+          record.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.abort,
+        );
+        added++;
+      } else if (existing.status == MistakeStatus.mastered) {
+        batch.update(
+          DatabaseHelper.tableMistakeRecords,
+          {
+            'status': MistakeStatus.active.storageValue,
+            'wrong_count': existing.wrongCount + 1,
+            'correct_streak': 0,
+            'last_wrong_at': ts,
+          },
+          where: 'question_id = ?',
+          whereArgs: [qId],
+        );
+        reactivated++;
+      } else {
+        batch.update(
+          DatabaseHelper.tableMistakeRecords,
+          {'last_wrong_at': ts},
+          where: 'question_id = ?',
+          whereArgs: [qId],
+        );
+        alreadyActive++;
+      }
+    }
+
+    await batch.commit(noResult: true);
+    return (
+      added: added,
+      reactivated: reactivated,
+      alreadyActive: alreadyActive,
+    );
+  }
+
+  /// Inserts or reactivates mistake records for directly imported [questionIds]
+  /// inside a single transaction.
+  ///
+  /// Duplicate IDs in [questionIds] are processed once, and IDs absent from
+  /// `questions` are skipped to avoid foreign-key violations.
+  Future<({int added, int reactivated, int alreadyActive})>
+      recordImportedMistakes(
+    Iterable<String> questionIds, {
+    int? now,
+  }) async {
+    return db.transaction(
+      (txn) => recordImportedMistakesInTxn(txn, questionIds, now: now),
+    );
+  }
 }

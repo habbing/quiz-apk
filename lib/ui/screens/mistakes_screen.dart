@@ -6,8 +6,10 @@ import '../../models/mistake.dart';
 import '../../models/question.dart';
 import '../../state/app_controller.dart';
 import '../theme.dart';
+import '../widgets/import_file_launcher.dart';
 import 'exam_result_screen.dart';
 import 'exam_taking_screen.dart';
+import 'import_flow_screen.dart';
 import 'mistake_detail_screen.dart';
 import 'similar_studio_screen.dart';
 
@@ -49,6 +51,7 @@ class _MistakesScreenState extends State<MistakesScreen> {
   bool _isLoading = true;
   bool _hasLoadedOnce = false;
   bool _isStartingRedo = false;
+  bool _isPickingFile = false;
 
   bool _lastControllerLoading = false;
   int _lastActiveCount = -1;
@@ -391,6 +394,42 @@ class _MistakesScreenState extends State<MistakesScreen> {
     }
   }
 
+  Future<void> _pickAndImportMistakeFile() async {
+    if (_isPickingFile) return;
+    setState(() => _isPickingFile = true);
+    try {
+      final imported = await pickAndLaunchFileImport(
+        context,
+        controller: widget.controller,
+        targetMistakeBook: true,
+        onMessage: _showSnack,
+      );
+      if (mounted && imported) {
+        await _refreshAll();
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isPickingFile = false);
+      }
+    }
+  }
+
+  Future<void> _openPasteMistakeImport() async {
+    if (_isPickingFile) return;
+    final imported = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => ImportFlowScreen(
+          controller: widget.controller,
+          initialPasteMode: true,
+          targetMistakeBook: true,
+        ),
+      ),
+    );
+    if (mounted && imported == true) {
+      await _refreshAll();
+    }
+  }
+
   void _showSnack(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -451,6 +490,65 @@ class _MistakesScreenState extends State<MistakesScreen> {
                 _loadMistakes();
               },
             ),
+            if (!_isMultiSelectMode) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 11,
+                        ),
+                      ),
+                      onPressed:
+                          _isPickingFile ? null : _pickAndImportMistakeFile,
+                      icon: _isPickingFile
+                          ? SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            )
+                          : const Icon(Icons.upload_file_outlined, size: 18),
+                      label: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '导入错题文件',
+                          maxLines: 1,
+                          softWrap: false,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 11,
+                        ),
+                      ),
+                      onPressed:
+                          _isPickingFile ? null : _openPasteMistakeImport,
+                      icon: const Icon(Icons.content_paste_outlined, size: 18),
+                      label: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '粘贴错题',
+                          maxLines: 1,
+                          softWrap: false,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             if (_selectedKnowledgePoint != null) ...[
               const SizedBox(height: 10),
               Container(
@@ -950,7 +1048,9 @@ class _MistakeListCard extends StatelessWidget {
                         ),
                         if (q != null && !q.inBank)
                           _TagBadge(
-                            label: 'AI临时题',
+                            label: q.source == QuestionSource.aiGenerated
+                                ? 'AI临时题'
+                                : '仅错题本',
                             fg: semantics.academicNavy,
                             bg: scheme.secondaryContainer,
                           ),
@@ -1124,7 +1224,7 @@ class _EmptyMistakesView extends StatelessWidget {
             Text(
               hasAnyMistakes
                   ? '试试切换状态、模块或清空搜索关键词。'
-                  : '在刷题交卷时答错或未作答的题目（含 AI 临时题）会自动收录到这里，支持笔记与 AI 深度拆解。',
+                  : '在刷题交卷时答错或未作答的题目（含 AI 临时题）会自动收录到这里，也可点击上方“导入错题文件”或“粘贴错题”直接导入。',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 13,

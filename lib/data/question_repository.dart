@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import '../models/module.dart';
 import '../models/question.dart';
 import 'database_helper.dart';
+import 'mistake_repository.dart';
 
 /// Data-access layer for politics modules, question packs, and questions.
 class QuestionRepository {
@@ -261,41 +262,107 @@ class QuestionRepository {
     });
   }
 
+  Future<Question> _upsertByContentHashInTxn(Transaction txn, Question q) async {
+    if (q.contentHash.isNotEmpty) {
+      final existingRows = await txn.query(
+        DatabaseHelper.tableQuestions,
+        where: 'content_hash = ?',
+        whereArgs: [q.contentHash],
+        orderBy: 'in_bank DESC, created_at ASC',
+        limit: 1,
+      );
+      if (existingRows.isNotEmpty) {
+        final existing = Question.fromMap(existingRows.first);
+        final preservedInBank = existing.inBank || q.inBank;
+        final preservedPackId =
+            (existing.inBank && !q.inBank) ? existing.packId : q.packId;
+        final updated = q.copyWith(
+          id: existing.id,
+          packId: preservedPackId,
+          inBank: preservedInBank,
+          createdAt: existing.createdAt,
+        );
+        await txn.update(
+          DatabaseHelper.tableQuestions,
+          updated.toMap(),
+          where: 'id = ?',
+          whereArgs: [existing.id],
+        );
+        return updated;
+      }
+    }
+
+    await txn.insert(
+      DatabaseHelper.tableQuestions,
+      q.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.abort,
+    );
+    return q;
+  }
+
   /// Upserts [q] by `content_hash`. When a matching question already exists,
   /// updates it in-place preserving its original `id`, `created_at`, and any
   /// linked `mistake_records` (never using `INSERT OR REPLACE`).
   Future<Question> upsertByContentHash(Question q) async {
+    return db.transaction((txn) => _upsertByContentHashInTxn(txn, q));
+  }
+
+  /// Atomically commits an import batch (`pack`, `toInsert`, `toOverwrite`, and
+  /// optional `mistake_records` activation) in a single SQLite transaction so
+  /// mid-commit failures never leave empty packs or orphan questions.
+  Future<
+      ({
+        List<String> overwrittenIds,
+        ({int added, int reactivated, int alreadyActive})? mistakeStats,
+      })> commitImportBatch({
+    QuestionPack? pack,
+    List<Question> toInsert = const [],
+    List<Question> toOverwrite = const [],
+    bool recordMistakes = false,
+    Iterable<String> extraMistakeQuestionIds = const [],
+    int? now,
+  }) async {
     return db.transaction((txn) async {
-      if (q.contentHash.isNotEmpty) {
-        final existingRows = await txn.query(
-          DatabaseHelper.tableQuestions,
-          where: 'content_hash = ?',
-          whereArgs: [q.contentHash],
-          orderBy: 'in_bank DESC, created_at ASC',
-          limit: 1,
+      if (pack != null) {
+        await txn.insert(
+          DatabaseHelper.tableQuestionPacks,
+          pack.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
         );
-        if (existingRows.isNotEmpty) {
-          final existing = Question.fromMap(existingRows.first);
-          final updated = q.copyWith(
-            id: existing.id,
-            createdAt: existing.createdAt,
-          );
-          await txn.update(
-            DatabaseHelper.tableQuestions,
-            updated.toMap(),
-            where: 'id = ?',
-            whereArgs: [existing.id],
-          );
-          return updated;
-        }
       }
 
-      await txn.insert(
-        DatabaseHelper.tableQuestions,
-        q.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.abort,
-      );
-      return q;
+      if (toInsert.isNotEmpty) {
+        final batch = txn.batch();
+        for (final item in toInsert) {
+          batch.insert(
+            DatabaseHelper.tableQuestions,
+            item.toMap(),
+            conflictAlgorithm: ConflictAlgorithm.abort,
+          );
+        }
+        await batch.commit(noResult: true);
+      }
+
+      final overwrittenIds = <String>[];
+      for (final q in toOverwrite) {
+        final saved = await _upsertByContentHashInTxn(txn, q);
+        overwrittenIds.add(saved.id);
+      }
+
+      ({int added, int reactivated, int alreadyActive})? mistakeStats;
+      if (recordMistakes) {
+        mistakeStats = await MistakeRepository.recordImportedMistakesInTxn(
+          txn,
+          [
+            ...toInsert.map((q) => q.id),
+            ...overwrittenIds,
+            ...extraMistakeQuestionIds,
+          ],
+          now: now,
+        );
+      }
+
+      return (overwrittenIds: overwrittenIds, mistakeStats: mistakeStats);
     });
   }
 
