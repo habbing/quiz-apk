@@ -276,8 +276,13 @@ class QuestionRepository {
         );
         if (existingRows.isNotEmpty) {
           final existing = Question.fromMap(existingRows.first);
+          final preservedInBank = existing.inBank || q.inBank;
+          final preservedPackId =
+              (existing.inBank && !q.inBank) ? existing.packId : q.packId;
           final updated = q.copyWith(
             id: existing.id,
+            packId: preservedPackId,
+            inBank: preservedInBank,
             createdAt: existing.createdAt,
           );
           await txn.update(

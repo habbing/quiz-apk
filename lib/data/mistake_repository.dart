@@ -212,4 +212,96 @@ class MistakeRepository {
       whereArgs: [qId],
     );
   }
+
+  /// Inserts or reactivates mistake records for directly imported [questionIds]
+  /// inside a single transaction.
+  ///
+  /// Duplicate IDs in [questionIds] are processed once, and IDs absent from
+  /// `questions` are skipped to avoid foreign-key violations.
+  Future<({int added, int reactivated, int alreadyActive})>
+      recordImportedMistakes(
+    Iterable<String> questionIds, {
+    int? now,
+  }) async {
+    final uniqueIds = questionIds.where((id) => id.isNotEmpty).toSet().toList();
+    if (uniqueIds.isEmpty) {
+      return (added: 0, reactivated: 0, alreadyActive: 0);
+    }
+
+    final ts = now ?? DateTime.now().millisecondsSinceEpoch;
+    return db.transaction((txn) async {
+      var added = 0;
+      var reactivated = 0;
+      var alreadyActive = 0;
+
+      for (final qId in uniqueIds) {
+        final existsRows = await txn.query(
+          DatabaseHelper.tableQuestions,
+          columns: const ['id'],
+          where: 'id = ?',
+          whereArgs: [qId],
+          limit: 1,
+        );
+        if (existsRows.isEmpty) continue;
+
+        final existingRows = await txn.query(
+          DatabaseHelper.tableMistakeRecords,
+          where: 'question_id = ?',
+          whereArgs: [qId],
+          limit: 1,
+        );
+
+        if (existingRows.isEmpty) {
+          final record = MistakeRecord(
+            questionId: qId,
+            wrongCount: 1,
+            correctStreak: 0,
+            lastWrongChoices: const [],
+            status: MistakeStatus.active,
+            note: '',
+            aiDeepAnalysis: '',
+            firstWrongAt: ts,
+            lastWrongAt: ts,
+          );
+          await txn.insert(
+            DatabaseHelper.tableMistakeRecords,
+            record.toMap(),
+            conflictAlgorithm: ConflictAlgorithm.abort,
+          );
+          added++;
+          continue;
+        }
+
+        final existing = MistakeRecord.fromMap(existingRows.first);
+        if (existing.status == MistakeStatus.mastered) {
+          await txn.update(
+            DatabaseHelper.tableMistakeRecords,
+            {
+              'status': MistakeStatus.active.storageValue,
+              'wrong_count': existing.wrongCount + 1,
+              'correct_streak': 0,
+              'last_wrong_at': ts,
+            },
+            where: 'question_id = ?',
+            whereArgs: [qId],
+          );
+          reactivated++;
+        } else {
+          await txn.update(
+            DatabaseHelper.tableMistakeRecords,
+            {'last_wrong_at': ts},
+            where: 'question_id = ?',
+            whereArgs: [qId],
+          );
+          alreadyActive++;
+        }
+      }
+
+      return (
+        added: added,
+        reactivated: reactivated,
+        alreadyActive: alreadyActive,
+      );
+    });
+  }
 }

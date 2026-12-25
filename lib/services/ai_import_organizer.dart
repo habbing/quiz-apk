@@ -141,6 +141,7 @@ class AiImportOrganizer {
     required AppSettings settings,
     bool forceAiDirect = false,
     bool useAi = true,
+    bool duplicateInBankOnly = true,
     ImportCancellationToken? cancelToken,
     void Function(ImportProgress)? onProgress,
   }) async {
@@ -148,7 +149,10 @@ class AiImportOrganizer {
     final aiAvailable = useAi && settings.hasApiKey;
 
     if (!aiAvailable) {
-      final annotated = await annotateDuplicates(localResult.questions);
+      final annotated = await annotateDuplicates(
+        localResult.questions,
+        inBankOnly: duplicateInBankOnly,
+      );
       String? warning;
       if (annotated.isEmpty) {
         warning = '本地未能识别出题目；如需 AI 智能解析，请先在设置中配置 API Key。';
@@ -177,6 +181,7 @@ class AiImportOrganizer {
         settings: settings,
         initialCompletedChunks: 0,
         initialItems: const [],
+        duplicateInBankOnly: duplicateInBankOnly,
         cancelToken: cancelToken,
         onProgress: onProgress,
       );
@@ -185,6 +190,7 @@ class AiImportOrganizer {
     return _runMode1Enrichment(
       candidates: localResult.questions,
       settings: settings,
+      duplicateInBankOnly: duplicateInBankOnly,
       cancelToken: cancelToken,
       onProgress: onProgress,
     );
@@ -196,11 +202,15 @@ class AiImportOrganizer {
   Future<ImportPreviewResult> resumeImportJob({
     required ImportJob job,
     required AppSettings settings,
+    bool duplicateInBankOnly = true,
     ImportCancellationToken? cancelToken,
     void Function(ImportProgress)? onProgress,
   }) async {
     if (!settings.hasApiKey) {
-      final annotated = await annotateDuplicates(job.parsedItems);
+      final annotated = await annotateDuplicates(
+        job.parsedItems,
+        inBankOnly: duplicateInBankOnly,
+      );
       return ImportPreviewResult(
         candidates: annotated,
         enrichedCount: annotated.where((c) => c.aiEnriched).length,
@@ -217,6 +227,7 @@ class AiImportOrganizer {
       settings: settings,
       initialCompletedChunks: job.completedChunks,
       initialItems: job.parsedItems,
+      duplicateInBankOnly: duplicateInBankOnly,
       cancelToken: cancelToken,
       onProgress: onProgress,
     );
@@ -331,12 +342,14 @@ class AiImportOrganizer {
     return (enriched: enriched, failed: failed);
   }
 
-  /// Checks formal bank questions (`in_bank = 1`) for exact-content and
-  /// stem-only duplicates, explicitly setting `ImportResolution.skip` for
-  /// exact matches and `ImportResolution.keepBoth` for stem-only warnings.
+  /// Checks bank questions (or all questions when [inBankOnly] is `false`) for
+  /// exact-content and stem-only duplicates, explicitly setting
+  /// `ImportResolution.skip` for exact matches and `ImportResolution.keepBoth`
+  /// for stem-only warnings.
   Future<List<ParsedCandidateQuestion>> annotateDuplicates(
-    List<ParsedCandidateQuestion> candidates,
-  ) async {
+    List<ParsedCandidateQuestion> candidates, {
+    bool inBankOnly = true,
+  }) async {
     if (candidates.isEmpty) return const [];
 
     final normalizedCandidates = [
@@ -357,11 +370,11 @@ class AiImportOrganizer {
 
     final exactMatches = await questionRepo.findByContentHashes(
       normalizedCandidates.map((c) => c.contentHash),
-      inBankOnly: true,
+      inBankOnly: inBankOnly,
     );
     final stemMatches = await questionRepo.findByNormalizedStems(
       normalizedCandidates.map((c) => c.normalizedStem),
-      inBankOnly: true,
+      inBankOnly: inBankOnly,
     );
 
     return [
@@ -395,6 +408,7 @@ class AiImportOrganizer {
   Future<ImportPreviewResult> _runMode1Enrichment({
     required List<ParsedCandidateQuestion> candidates,
     required AppSettings settings,
+    bool duplicateInBankOnly = true,
     ImportCancellationToken? cancelToken,
     void Function(ImportProgress)? onProgress,
   }) async {
@@ -495,7 +509,10 @@ class AiImportOrganizer {
       );
     }
 
-    final annotated = await annotateDuplicates(working);
+    final annotated = await annotateDuplicates(
+      working,
+      inBankOnly: duplicateInBankOnly,
+    );
     final enrichedCount = annotated.where((c) => c.aiEnriched).length;
     final unenrichedCount = annotated.length - enrichedCount;
 
@@ -523,6 +540,7 @@ class AiImportOrganizer {
     required AppSettings settings,
     required int initialCompletedChunks,
     required List<ParsedCandidateQuestion> initialItems,
+    bool duplicateInBankOnly = true,
     ImportCancellationToken? cancelToken,
     void Function(ImportProgress)? onProgress,
   }) async {
@@ -546,7 +564,10 @@ class AiImportOrganizer {
 
     if (safeStart >= chunks.length) {
       await sessionRepo.deleteImportJob(jobId);
-      final annotated = await annotateDuplicates(items);
+      final annotated = await annotateDuplicates(
+        items,
+        inBankOnly: duplicateInBankOnly,
+      );
       return ImportPreviewResult(
         candidates: annotated,
         enrichedCount: annotated.where((c) => c.aiEnriched).length,
@@ -587,7 +608,10 @@ class AiImportOrganizer {
             updatedAt: DateTime.now().millisecondsSinceEpoch,
           ),
         );
-        final annotated = await annotateDuplicates(items);
+        final annotated = await annotateDuplicates(
+          items,
+          inBankOnly: duplicateInBankOnly,
+        );
         return ImportPreviewResult(
           candidates: annotated,
           enrichedCount: annotated.where((c) => c.aiEnriched).length,
@@ -623,7 +647,10 @@ class AiImportOrganizer {
           ),
         );
         final message = e is AiClientException ? e.message : e.toString();
-        final annotated = await annotateDuplicates(items);
+        final annotated = await annotateDuplicates(
+          items,
+          inBankOnly: duplicateInBankOnly,
+        );
         final warning = cancelToken?.isCancelled == true
             ? '已暂停 AI 解析（已完成 $chunkIndex/${chunks.length} 段），可随时继续导入。'
             : 'AI 解析第 ${chunkIndex + 1}/${chunks.length} 段失败（$message），已保存进度，可随时继续导入。';
@@ -671,7 +698,10 @@ class AiImportOrganizer {
           ),
         );
         if (shouldPause) {
-          final annotated = await annotateDuplicates(items);
+          final annotated = await annotateDuplicates(
+          items,
+          inBankOnly: duplicateInBankOnly,
+        );
           return ImportPreviewResult(
             candidates: annotated,
             enrichedCount: annotated.where((c) => c.aiEnriched).length,
@@ -685,7 +715,10 @@ class AiImportOrganizer {
     }
 
     await sessionRepo.deleteImportJob(jobId);
-    final annotated = await annotateDuplicates(items);
+    final annotated = await annotateDuplicates(
+          items,
+          inBankOnly: duplicateInBankOnly,
+        );
     return ImportPreviewResult(
       candidates: annotated,
       enrichedCount: annotated.where((c) => c.aiEnriched).length,

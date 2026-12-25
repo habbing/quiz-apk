@@ -1083,4 +1083,163 @@ void main() {
     expect(await examRepo.getPaperById('exam_new'), eNew);
     expect(await examRepo.getPaperById('exam_existing'), eExisting);
   });
+
+  test(
+      'upsertByContentHash preserves inBank=true and original packId when overwritten by mistake-only question',
+      () async {
+    final formalQ = _makeQuestion(
+      id: 'q_formal',
+      packId: 'pack_formal',
+      moduleId: moduleIds['马原']!,
+      stem: '正式题库被覆盖保护题',
+      explanation: '旧解析',
+      inBank: true,
+    );
+    await questionRepo.insertQuestions([formalQ]);
+
+    final mistakeOverwrite = formalQ.copyWith(
+      id: 'q_new_id',
+      packId: DatabaseHelper.mistakeImportPackId,
+      inBank: false,
+      explanation: '更新后的错题解析',
+    );
+    final savedFormal = await questionRepo.upsertByContentHash(mistakeOverwrite);
+    expect(savedFormal.id, 'q_formal');
+    expect(savedFormal.inBank, isTrue);
+    expect(savedFormal.packId, 'pack_formal');
+    expect(savedFormal.explanation, '更新后的错题解析');
+    expect(await questionRepo.countFormalBankQuestions(), 1);
+
+    final persistedFormal = await questionRepo.getQuestionById('q_formal');
+    expect(persistedFormal, isNotNull);
+    expect(persistedFormal!.inBank, isTrue);
+    expect(persistedFormal.packId, 'pack_formal');
+    expect(persistedFormal.explanation, '更新后的错题解析');
+
+    final tempQ = _makeQuestion(
+      id: 'q_temp',
+      packId: DatabaseHelper.mistakeImportPackId,
+      moduleId: moduleIds['马原']!,
+      stem: '仅错题本升级正式题',
+      inBank: false,
+    );
+    await questionRepo.insertQuestions([tempQ]);
+
+    final promotedOverwrite = tempQ.copyWith(
+      id: 'q_temp_new',
+      packId: 'pack_promoted',
+      inBank: true,
+    );
+    final savedPromoted =
+        await questionRepo.upsertByContentHash(promotedOverwrite);
+    expect(savedPromoted.id, 'q_temp');
+    expect(savedPromoted.inBank, isTrue);
+    expect(savedPromoted.packId, 'pack_promoted');
+    expect(await questionRepo.countFormalBankQuestions(), 2);
+
+    final persistedPromoted = await questionRepo.getQuestionById('q_temp');
+    expect(persistedPromoted!.inBank, isTrue);
+    expect(persistedPromoted.packId, 'pack_promoted');
+  });
+
+  test(
+      'recordImportedMistakes inserts new active record, reactivates mastered preserving history, keeps active wrongCount, deduplicates IDs, and skips missing FK',
+      () async {
+    await questionRepo.insertQuestions([
+      _makeQuestion(
+        id: 'q_new',
+        moduleId: moduleIds['马原']!,
+        stem: '新导入错题',
+        inBank: false,
+        packId: DatabaseHelper.mistakeImportPackId,
+      ),
+      _makeQuestion(
+        id: 'q_mastered',
+        moduleId: moduleIds['马原']!,
+        stem: '曾掌握错题',
+        inBank: false,
+        packId: DatabaseHelper.mistakeImportPackId,
+      ),
+      _makeQuestion(
+        id: 'q_active',
+        moduleId: moduleIds['马原']!,
+        stem: '当前活跃错题',
+        inBank: false,
+        packId: DatabaseHelper.mistakeImportPackId,
+      ),
+    ]);
+
+    await mistakeRepo.upsertRecord(
+      const MistakeRecord(
+        questionId: 'q_mastered',
+        wrongCount: 3,
+        correctStreak: 2,
+        lastWrongChoices: ['B'],
+        status: MistakeStatus.mastered,
+        note: '重要笔记',
+        aiDeepAnalysis: '拆解缓存',
+        firstWrongAt: 100,
+        lastWrongAt: 200,
+      ),
+    );
+    await mistakeRepo.upsertRecord(
+      const MistakeRecord(
+        questionId: 'q_active',
+        wrongCount: 4,
+        correctStreak: 1,
+        lastWrongChoices: ['C'],
+        status: MistakeStatus.active,
+        note: '活跃笔记',
+        aiDeepAnalysis: '活跃拆解',
+        firstWrongAt: 150,
+        lastWrongAt: 250,
+      ),
+    );
+
+    final result = await mistakeRepo.recordImportedMistakes(
+      const [
+        'q_new',
+        'q_mastered',
+        'q_mastered',
+        'q_active',
+        '',
+        'q_nonexistent',
+      ],
+      now: 9000,
+    );
+    expect(result, (added: 1, reactivated: 1, alreadyActive: 1));
+
+    final addedRecord = await mistakeRepo.getByQuestionId('q_new');
+    expect(addedRecord, isNotNull);
+    expect(addedRecord!.status, MistakeStatus.active);
+    expect(addedRecord.wrongCount, 1);
+    expect(addedRecord.correctStreak, 0);
+    expect(addedRecord.lastWrongChoices, isEmpty);
+    expect(addedRecord.firstWrongAt, 9000);
+    expect(addedRecord.lastWrongAt, 9000);
+
+    final reactivatedRecord = await mistakeRepo.getByQuestionId('q_mastered');
+    expect(reactivatedRecord, isNotNull);
+    expect(reactivatedRecord!.status, MistakeStatus.active);
+    expect(reactivatedRecord.wrongCount, 4);
+    expect(reactivatedRecord.correctStreak, 0);
+    expect(reactivatedRecord.lastWrongChoices, const ['B']);
+    expect(reactivatedRecord.note, '重要笔记');
+    expect(reactivatedRecord.aiDeepAnalysis, '拆解缓存');
+    expect(reactivatedRecord.firstWrongAt, 100);
+    expect(reactivatedRecord.lastWrongAt, 9000);
+
+    final activeRecord = await mistakeRepo.getByQuestionId('q_active');
+    expect(activeRecord, isNotNull);
+    expect(activeRecord!.status, MistakeStatus.active);
+    expect(activeRecord.wrongCount, 4);
+    expect(activeRecord.correctStreak, 1);
+    expect(activeRecord.lastWrongChoices, const ['C']);
+    expect(activeRecord.note, '活跃笔记');
+    expect(activeRecord.aiDeepAnalysis, '活跃拆解');
+    expect(activeRecord.firstWrongAt, 150);
+    expect(activeRecord.lastWrongAt, 9000);
+
+    expect(await mistakeRepo.getByQuestionId('q_nonexistent'), isNull);
+  });
 }

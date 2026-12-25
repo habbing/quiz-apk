@@ -1071,5 +1071,97 @@ D. 选项丁
         expect(result.warningMessage, isNull);
       }
     });
+
+    test(
+        'annotateDuplicates and organizeText honor inBankOnly=false to detect duplicates against mistake-only questions',
+        () async {
+      const options = [
+        QuestionOption(key: 'A', text: '选项甲'),
+        QuestionOption(key: 'B', text: '选项乙'),
+        QuestionOption(key: 'C', text: '选项丙'),
+        QuestionOption(key: 'D', text: '选项丁'),
+      ];
+      final mistakeOnlyQ = _makeDbQuestion(
+        id: 'q_mistake_only',
+        stem: '仅错题本重复检测题干是什么？',
+        options: options,
+        source: QuestionSource.imported,
+        knowledgePoints: const ['错题标签'],
+        inBank: false,
+      ).copyWith(packId: DatabaseHelper.mistakeImportPackId);
+      await questionRepo.insertQuestions([mistakeOnlyQ]);
+
+      final organizer = AiImportOrganizer(
+        localParser: const LocalQuestionParser(),
+        aiClient: OpenAiCompatClient(
+          httpClient: MockClient((_) async => _chatJsonResponse({'items': []})),
+        ),
+        questionRepo: questionRepo,
+        sessionRepo: sessionRepo,
+      );
+
+      const rawText = '''
+1. 仅错题本重复检测题干是什么？
+A. 选项甲
+B. 选项乙
+C. 选项丙
+D. 选项丁
+答案：A
+''';
+
+      final bankOnlyResult = await organizer.organizeText(
+        sourceName: 'mistakes.txt',
+        rawText: rawText,
+        settings: _makeSettings(apiKey: ''),
+        useAi: false,
+      );
+      expect(bankOnlyResult.candidates, hasLength(1));
+      expect(bankOnlyResult.candidates.single.duplicateKind, DuplicateKind.none);
+
+      final allQuestionsResult = await organizer.organizeText(
+        sourceName: 'mistakes.txt',
+        rawText: rawText,
+        settings: _makeSettings(apiKey: ''),
+        useAi: false,
+        duplicateInBankOnly: false,
+      );
+      expect(allQuestionsResult.candidates, hasLength(1));
+      expect(
+        allQuestionsResult.candidates.single.duplicateKind,
+        DuplicateKind.exactContent,
+      );
+      expect(
+        allQuestionsResult.candidates.single.duplicateQuestionId,
+        'q_mistake_only',
+      );
+      expect(
+        allQuestionsResult.candidates.single.resolution,
+        ImportResolution.skip,
+      );
+
+      final directAnnotated = await organizer.annotateDuplicates(
+        [
+          ParsedCandidateQuestion(
+            localId: 'cand_1',
+            type: QuestionType.single,
+            stem: mistakeOnlyQ.stem,
+            options: options,
+            correctAnswers: const ['A'],
+            explanation: '',
+            moduleId: 'mod_mayuan',
+            suggestedModuleName: '马原',
+            knowledgePoints: const [],
+            answerSource: AnswerSource.provided,
+            aiEnriched: false,
+            contentHash: mistakeOnlyQ.contentHash,
+            normalizedStem: normalizeStemForWarning(mistakeOnlyQ.stem),
+          ),
+        ],
+        inBankOnly: false,
+      );
+      expect(directAnnotated.single.duplicateKind, DuplicateKind.exactContent);
+      expect(directAnnotated.single.duplicateQuestionId, 'q_mistake_only');
+      expect(directAnnotated.single.resolution, ImportResolution.skip);
+    });
   });
 }
