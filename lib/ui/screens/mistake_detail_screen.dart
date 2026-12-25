@@ -8,11 +8,13 @@ import '../../services/openai_compat_client.dart';
 import '../../state/app_controller.dart';
 import '../theme.dart';
 import 'exam_result_screen.dart';
+import 'question_edit_screen.dart';
 import 'similar_studio_screen.dart';
 
 /// Detail view for a single mistake record supporting wrong-vs-correct option
 /// highlighting, persistent personal notes, cached AI deep analysis, mastery
-/// toggling, and in-place promotion of ephemeral AI questions (`in_bank = 0`).
+/// toggling, question editing, and in-place promotion of non-bank questions
+/// (`in_bank = 0`).
 class MistakeDetailScreen extends StatefulWidget {
   const MistakeDetailScreen({
     super.key,
@@ -260,6 +262,37 @@ class _MistakeDetailScreenState extends State<MistakeDetailScreen> {
     );
   }
 
+  Future<void> _editQuestion() async {
+    final question = _question;
+    if (question == null) return;
+    final edited = await Navigator.of(context).push<Question>(
+      MaterialPageRoute<Question>(
+        builder: (_) => QuestionEditScreen(
+          controller: widget.controller,
+          question: question,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (edited != null) {
+      setState(() {
+        _question = edited;
+      });
+      unawaited(widget.controller.refreshDashboard());
+      return;
+    }
+    final latest =
+        await widget.controller.questionRepo.getQuestionById(widget.questionId);
+    if (!mounted) return;
+    if (latest == null) {
+      Navigator.of(context).pop();
+    } else if (latest != _question) {
+      setState(() {
+        _question = latest;
+      });
+    }
+  }
+
   void _showSnack(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -276,6 +309,14 @@ class _MistakeDetailScreenState extends State<MistakeDetailScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('错题详情'),
+        actions: [
+          if (!_isLoading && question != null && mistake != null)
+            IconButton(
+              tooltip: '编辑题目',
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: _editQuestion,
+            ),
+        ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
@@ -432,14 +473,18 @@ class _MistakeDetailScreenState extends State<MistakeDetailScreen> {
             child: Row(
               children: [
                 Icon(
-                  Icons.auto_awesome_outlined,
+                  question.source == QuestionSource.aiGenerated
+                      ? Icons.auto_awesome_outlined
+                      : Icons.bookmark_border_outlined,
                   size: 18,
                   color: semantics.academicNavy,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '这是一道 AI 临时题，暂未纳入正式题库统计与常规组卷。',
+                    question.source == QuestionSource.aiGenerated
+                        ? '这是一道 AI 临时题，暂未纳入正式题库统计与常规组卷。'
+                        : '这是一道仅保存在错题本的导入错题，暂未纳入正式题库统计与常规组卷。',
                     style: TextStyle(
                       fontSize: 12.5,
                       color: scheme.onSecondaryContainer,
@@ -490,7 +535,9 @@ class _MistakeDetailScreenState extends State<MistakeDetailScreen> {
                     ),
                     if (!question.inBank)
                       _Badge(
-                        label: 'AI临时题',
+                        label: question.source == QuestionSource.aiGenerated
+                            ? 'AI临时题'
+                            : '仅错题本',
                         fg: semantics.academicNavy,
                         bg: scheme.secondaryContainer,
                       ),

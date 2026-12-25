@@ -1,11 +1,15 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:politics_quiz_app/data/database_helper.dart';
+import 'package:politics_quiz_app/models/exam.dart';
 import 'package:politics_quiz_app/models/mistake.dart';
 import 'package:politics_quiz_app/models/module.dart';
 import 'package:politics_quiz_app/models/question.dart';
 import 'package:politics_quiz_app/state/app_controller.dart';
+import 'package:politics_quiz_app/ui/screens/exam_result_screen.dart';
 import 'package:politics_quiz_app/ui/screens/import_flow_screen.dart';
+import 'package:politics_quiz_app/ui/screens/mistake_detail_screen.dart';
+import 'package:politics_quiz_app/ui/screens/mistakes_screen.dart';
 import 'package:politics_quiz_app/ui/theme.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -49,10 +53,14 @@ void main() {
     }
   }
 
-  Future<void> scrollIntoView(WidgetTester tester, Finder finder) async {
+  Future<void> scrollIntoView(
+    WidgetTester tester,
+    Finder finder, {
+    double delta = 200,
+  }) async {
     await tester.scrollUntilVisible(
       finder,
-      200,
+      delta,
       scrollable: find.byType(Scrollable).first,
     );
     await tester.ensureVisible(finder);
@@ -492,5 +500,405 @@ D. 选项丁
     expect(formalMistake!.status, MistakeStatus.active);
     expect(formalMistake.wrongCount, 1);
     expect(packs!.map((p) => p.id).toList(), ['pack_formal']);
+  });
+
+  testWidgets(
+      'MistakesScreen paste-import flow creates 仅错题本 badge distinct from AI临时题 and supports detail edit and promote to bank',
+      (WidgetTester tester) async {
+    const opts = [
+      QuestionOption(key: 'A', text: 'AI选项A'),
+      QuestionOption(key: 'B', text: 'AI选项B'),
+      QuestionOption(key: 'C', text: 'AI选项C'),
+      QuestionOption(key: 'D', text: 'AI选项D'),
+    ];
+    await tester.runAsync(() async {
+      await seedQuestion(
+        id: 'q_ai_temp',
+        packId: 'pack_ai_ephemeral',
+        stem: 'AI 临时题对比题干',
+        options: opts,
+        inBank: false,
+        source: QuestionSource.aiGenerated,
+      );
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await controller.mistakeRepo.upsertRecord(
+        MistakeRecord(
+          questionId: 'q_ai_temp',
+          wrongCount: 1,
+          correctStreak: 0,
+          lastWrongChoices: const ['B'],
+          status: MistakeStatus.active,
+          note: '',
+          aiDeepAnalysis: '',
+          firstWrongAt: now - 1000,
+          lastWrongAt: now - 1000,
+        ),
+      );
+      await controller.refreshDashboard();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: MistakesScreen(controller: controller),
+      ),
+    );
+    await pumpUntilFound(tester, find.text('AI 临时题对比题干'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('导入错题文件'), findsOneWidget);
+    expect(find.text('粘贴错题'), findsOneWidget);
+
+    await tester.tap(find.text('粘贴错题'));
+    await tester.pumpAndSettle();
+
+    const missingAnswerRaw = '''
+1. 导入的缺答案错题题干是什么？
+A. 答案甲
+B. 答案乙
+C. 答案丙
+D. 答案丁
+''';
+    await tester.enterText(find.byType(TextField).first, missingAnswerRaw);
+    await tester.pump();
+    await scrollIntoView(tester, find.text('开始整理'));
+    await tester.tap(find.text('开始整理'));
+    await pumpUntilFound(tester, find.text('确认导入错题本（1 道）'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('确认导入错题本（1 道）'));
+    await pumpUntilFound(tester, find.text('仅错题本'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('AI临时题'), findsOneWidget);
+    expect(find.text('仅错题本'), findsOneWidget);
+
+    // Open MistakeDetailScreen for the imported mistake-only question.
+    await tester.tap(find.text('导入的缺答案错题题干是什么？'));
+    await pumpUntilFound(tester, find.text('保存到正式题库'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('仅保存在错题本'), findsOneWidget);
+    expect(find.text('仅错题本'), findsOneWidget);
+    expect(find.text('AI临时题'), findsNothing);
+
+    // Type an unsaved note draft, open editor, pop back without saving.
+    final noteField = find.byType(TextField);
+    await scrollIntoView(tester, noteField);
+    await tester.enterText(noteField, '未保存笔记草稿');
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('编辑题目'));
+    await tester.pumpAndSettle();
+    expect(find.text('编辑题目'), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+      '未保存笔记草稿',
+    );
+
+    // Open editor again, update stem and select answer A, then save.
+    await tester.tap(find.byTooltip('编辑题目'));
+    await tester.pumpAndSettle();
+
+    final stemField = find.byType(TextFormField).first;
+    await tester.enterText(stemField, '已修正的错题题干');
+    await tester.tap(find.byTooltip('设为正确答案').first);
+    await tester.pump();
+    await scrollIntoView(tester, find.text('保存修改'));
+    await tester.tap(find.text('保存修改'));
+    await pumpUntilFound(tester, find.text('错题详情'));
+    await tester.pumpAndSettle();
+    expect(find.text('保存修改'), findsNothing);
+
+    expect(
+      tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+      '未保存笔记草稿',
+    );
+
+    await scrollIntoView(tester, find.text('已修正的错题题干'), delta: -200);
+    expect(find.text('正确答案：A'), findsOneWidget);
+
+    // Promote to formal bank in-place.
+    await scrollIntoView(tester, find.text('保存到正式题库'), delta: -200);
+    await tester.tap(find.text('保存到正式题库'));
+    await pumpUntilFound(tester, find.text('已保存到正式题库，原有作答与错题记录已保留'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('仅错题本'), findsNothing);
+    final formalCount = await tester.runAsync(
+      () => controller.questionRepo.countFormalBankQuestions(),
+    );
+    expect(formalCount, 1);
+    final mistakes = await tester.runAsync(
+      () => controller.mistakeRepo.queryMistakes(const MistakeFilter()),
+    );
+    expect(mistakes, hasLength(2));
+  });
+
+  testWidgets(
+      'MistakeDetailScreen pops cleanly when question is deleted inside QuestionEditScreen',
+      (WidgetTester tester) async {
+    const opts = [
+      QuestionOption(key: 'A', text: '选项甲'),
+      QuestionOption(key: 'B', text: '选项乙'),
+      QuestionOption(key: 'C', text: '选项丙'),
+      QuestionOption(key: 'D', text: '选项丁'),
+    ];
+    await tester.runAsync(() async {
+      await seedQuestion(
+        id: 'q_del_me',
+        packId: DatabaseHelper.mistakeImportPackId,
+        stem: '待删除的仅错题本题目',
+        options: opts,
+        inBank: false,
+      );
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await controller.mistakeRepo.upsertRecord(
+        MistakeRecord(
+          questionId: 'q_del_me',
+          wrongCount: 1,
+          correctStreak: 0,
+          lastWrongChoices: const [],
+          status: MistakeStatus.active,
+          note: '',
+          aiDeepAnalysis: '',
+          firstWrongAt: now,
+          lastWrongAt: now,
+        ),
+      );
+      await controller.refreshDashboard();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => MistakeDetailScreen(
+                      controller: controller,
+                      questionId: 'q_del_me',
+                    ),
+                  ),
+                ),
+                child: const Text('返回后的列表页'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('返回后的列表页'));
+    await pumpUntilFound(tester, find.text('待删除的仅错题本题目'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('编辑题目'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('删除题目'));
+    await pumpUntilFound(tester, find.text('确认删除'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认删除'));
+    await pumpUntilFound(tester, find.text('返回后的列表页'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('返回后的列表页'), findsOneWidget);
+    expect(find.text('未找到该条错题记录，可能已被删除。'), findsNothing);
+    expect(
+      await tester.runAsync(
+        () => controller.questionRepo.getQuestionById('q_del_me'),
+      ),
+      isNull,
+    );
+  });
+
+  testWidgets(
+      'ExamResultScreen labels mistake-only imported question as 仅错题本 while keeping 未入正式题库 for AI ephemeral',
+      (WidgetTester tester) async {
+    const opts = [
+      QuestionOption(key: 'A', text: '选项A'),
+      QuestionOption(key: 'B', text: '选项B'),
+      QuestionOption(key: 'C', text: '选项C'),
+      QuestionOption(key: 'D', text: '选项D'),
+    ];
+    await tester.runAsync(() async {
+      final importedQ = await seedQuestion(
+        id: 'q_res_imp',
+        packId: DatabaseHelper.mistakeImportPackId,
+        stem: '错题本导入重做题干',
+        options: opts,
+        inBank: false,
+        source: QuestionSource.imported,
+      );
+      final aiQ = await seedQuestion(
+        id: 'q_res_ai',
+        packId: 'pack_ai_ephemeral',
+        stem: 'AI 临时题重做题干',
+        options: opts,
+        inBank: false,
+        source: QuestionSource.aiGenerated,
+      );
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final paper = ExamPaper(
+        id: 'paper_res_badges',
+        title: '来源徽章测试卷',
+        config: const ExamConfig(),
+        items: [
+          ExamItemSnapshot(
+            questionId: importedQ.id,
+            type: importedQ.type,
+            stem: importedQ.stem,
+            options: importedQ.options,
+            optionOrder: const ['A', 'B', 'C', 'D'],
+            correctAnswers: importedQ.correctAnswers,
+            explanation: importedQ.explanation,
+            moduleId: importedQ.moduleId,
+            moduleName: '马原',
+            knowledgePoints: importedQ.knowledgePoints,
+            score: 1.0,
+            source: importedQ.source,
+            answerSource: importedQ.answerSource,
+            inBankAtCreation: false,
+          ),
+          ExamItemSnapshot(
+            questionId: aiQ.id,
+            type: aiQ.type,
+            stem: aiQ.stem,
+            options: aiQ.options,
+            optionOrder: const ['A', 'B', 'C', 'D'],
+            correctAnswers: aiQ.correctAnswers,
+            explanation: aiQ.explanation,
+            moduleId: aiQ.moduleId,
+            moduleName: '马原',
+            knowledgePoints: aiQ.knowledgePoints,
+            score: 1.0,
+            source: aiQ.source,
+            answerSource: aiQ.answerSource,
+            inBankAtCreation: false,
+          ),
+        ],
+        answers: const {
+          'q_res_imp': ['B'],
+          'q_res_ai': ['B'],
+        },
+        flaggedIds: const [],
+        status: ExamPaperStatus.submitted,
+        totalScore: 0,
+        maxScore: 2,
+        elapsedSeconds: 30,
+        createdAt: now - 1000,
+        submittedAt: now,
+      );
+      await controller.examRepo.savePaper(paper);
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: ExamResultScreen(
+          controller: controller,
+          paperId: 'paper_res_badges',
+        ),
+      ),
+    );
+    await pumpUntilFound(tester, find.text('正确率'));
+    await tester.pumpAndSettle();
+
+    await scrollIntoView(tester, find.text('错题本导入重做题干'));
+    final impCard = find.ancestor(
+      of: find.text('错题本导入重做题干'),
+      matching: find.byType(Card),
+    );
+    expect(
+      find.descendant(of: impCard, matching: find.text('仅错题本')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: impCard, matching: find.text('保存到正式题库')),
+      findsOneWidget,
+    );
+
+    await scrollIntoView(tester, find.text('AI 临时题重做题干'));
+    final aiCard = find.ancestor(
+      of: find.text('AI 临时题重做题干'),
+      matching: find.byType(Card),
+    );
+    expect(
+      find.descendant(of: aiCard, matching: find.text('未入正式题库')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'MistakesScreen import buttons render without overflow at 360dp width and 1.2x text scale and hide in multi-select mode',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const opts = [
+      QuestionOption(key: 'A', text: '选项A'),
+      QuestionOption(key: 'B', text: '选项B'),
+      QuestionOption(key: 'C', text: '选项C'),
+      QuestionOption(key: 'D', text: '选项D'),
+    ];
+    await tester.runAsync(() async {
+      await seedQuestion(
+        id: 'q_narrow_1',
+        packId: DatabaseHelper.mistakeImportPackId,
+        stem: '窄屏深色模式错题测试题干',
+        options: opts,
+        inBank: false,
+      );
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await controller.mistakeRepo.upsertRecord(
+        MistakeRecord(
+          questionId: 'q_narrow_1',
+          wrongCount: 1,
+          correctStreak: 0,
+          lastWrongChoices: const ['B'],
+          status: MistakeStatus.active,
+          note: '',
+          aiDeepAnalysis: '',
+          firstWrongAt: now,
+          lastWrongAt: now,
+        ),
+      );
+      await controller.refreshDashboard();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(1.2),
+          ),
+          child: child!,
+        ),
+        home: MistakesScreen(controller: controller),
+      ),
+    );
+    await pumpUntilFound(tester, find.text('窄屏深色模式错题测试题干'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('导入错题文件'), findsOneWidget);
+    expect(find.text('粘贴错题'), findsOneWidget);
+
+    await tester.tap(find.text('多选'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('导入错题文件'), findsNothing);
+    expect(find.text('粘贴错题'), findsNothing);
   });
 }

@@ -961,7 +961,11 @@ class _ReviewQuestionCard extends StatelessWidget {
                   ),
                 if (isEphemeral)
                   _InlineBadge(
-                    label: '未入正式题库',
+                    label: (liveQuestion != null &&
+                            !liveQuestion!.inBank &&
+                            liveQuestion!.source != QuestionSource.aiGenerated)
+                        ? '仅错题本'
+                        : '未入正式题库',
                     fg: semantics.academicNavy,
                     bg: scheme.secondaryContainer,
                   ),
