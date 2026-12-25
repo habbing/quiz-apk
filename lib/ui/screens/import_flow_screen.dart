@@ -23,6 +23,7 @@ class ImportFlowScreen extends StatefulWidget {
     required this.controller,
     this.resumeJob,
     this.initialPasteMode = false,
+    this.targetMistakeBook = false,
     this.initialSourceName,
     this.initialRawText,
     this.initialStructuredCandidates,
@@ -31,6 +32,7 @@ class ImportFlowScreen extends StatefulWidget {
   final AppController controller;
   final ImportJob? resumeJob;
   final bool initialPasteMode;
+  final bool targetMistakeBook;
   final String? initialSourceName;
   final String? initialRawText;
   final List<ParsedCandidateQuestion>? initialStructuredCandidates;
@@ -158,6 +160,7 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
   bool _forceAiDirect = false;
   bool _isCancelling = false;
   bool _isCommitting = false;
+  bool _alsoAddToBank = false;
 
   ImportCancellationToken? _cancelToken;
   int _progressProcessed = 0;
@@ -212,6 +215,9 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
       return base.isNotEmpty ? base : widget.initialSourceName!.trim();
     }
     final ts = formatExamTimestamp(DateTime.now().millisecondsSinceEpoch);
+    if (widget.targetMistakeBook) {
+      return widget.initialPasteMode ? '错题粘贴导入 $ts' : '导入错题 $ts';
+    }
     return widget.initialPasteMode ? '粘贴导入 $ts' : '导入题包 $ts';
   }
 
@@ -279,10 +285,15 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
           ? _packNameController.text.trim()
           : (widget.initialSourceName ?? '导入题包');
 
+      final duplicateInBankOnly = !widget.targetMistakeBook;
+
       if (widget.resumeJob != null) {
         if (previewOnlyResume) {
           final annotated = await widget.controller.aiImportOrganizer
-              .annotateDuplicates(widget.resumeJob!.parsedItems);
+              .annotateDuplicates(
+            widget.resumeJob!.parsedItems,
+            inBankOnly: duplicateInBankOnly,
+          );
           result = ImportPreviewResult(
             candidates: annotated,
             enrichedCount: annotated.where((c) => c.aiEnriched).length,
@@ -295,6 +306,7 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
           result = await widget.controller.aiImportOrganizer.resumeImportJob(
             job: widget.resumeJob!,
             settings: widget.controller.settings,
+            duplicateInBankOnly: duplicateInBankOnly,
             cancelToken: token,
             onProgress: _onProgress,
           );
@@ -311,7 +323,10 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
             ),
           );
           final annotated = await widget.controller.aiImportOrganizer
-              .annotateDuplicates(structured);
+              .annotateDuplicates(
+            structured,
+            inBankOnly: duplicateInBankOnly,
+          );
           result = ImportPreviewResult(
             candidates: annotated,
             enrichedCount: 0,
@@ -326,6 +341,7 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
             settings: widget.controller.settings,
             forceAiDirect: false,
             useAi: true,
+            duplicateInBankOnly: duplicateInBankOnly,
             cancelToken: token,
             onProgress: _onProgress,
           );
@@ -334,7 +350,10 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
             organized.candidates,
           );
           final reAnnotated = await widget.controller.aiImportOrganizer
-              .annotateDuplicates(merged);
+              .annotateDuplicates(
+            merged,
+            inBankOnly: duplicateInBankOnly,
+          );
           result = ImportPreviewResult(
             candidates: reAnnotated,
             enrichedCount: reAnnotated.where((c) => c.aiEnriched).length,
@@ -353,6 +372,7 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
           settings: widget.controller.settings,
           forceAiDirect: effectiveUseAi && _forceAiDirect,
           useAi: effectiveUseAi,
+          duplicateInBankOnly: duplicateInBankOnly,
           cancelToken: token,
           onProgress: _onProgress,
         );
@@ -468,7 +488,7 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
       source: QuestionSource.imported,
       answerSource: c.answerSource,
       aiEnriched: c.aiEnriched,
-      inBank: true,
+      inBank: !widget.targetMistakeBook || _alsoAddToBank,
       contentHash: c.contentHash,
       createdAt: now,
       updatedAt: now,
@@ -500,7 +520,10 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
     );
 
     final rechecked = await widget.controller.aiImportOrganizer
-        .annotateDuplicates([updatedCandidate]);
+        .annotateDuplicates(
+      [updatedCandidate],
+      inBankOnly: !widget.targetMistakeBook,
+    );
     if (!mounted) return;
 
     setState(() {
@@ -536,10 +559,14 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
 
     final toInsert = <Question>[];
     final toOverwrite = <Question>[];
+    final skippedDuplicateIds = <String>[];
     var skippedCount = 0;
 
     final now = DateTime.now().millisecondsSinceEpoch;
+    final saveInBank = !widget.targetMistakeBook || _alsoAddToBank;
     final packId = 'pack_${_uuid.v4()}';
+    final effectivePackId =
+        saveInBank ? packId : DatabaseHelper.mistakeImportPackId;
     final packName = _packNameController.text.trim().isNotEmpty
         ? _packNameController.text.trim()
         : _deriveInitialPackName();
@@ -548,6 +575,10 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
       if (c.duplicateKind == DuplicateKind.exactContent &&
           c.resolution == ImportResolution.skip) {
         skippedCount++;
+        final dupId = c.duplicateQuestionId ?? '';
+        if (widget.targetMistakeBook && dupId.isNotEmpty) {
+          skippedDuplicateIds.add(dupId);
+        }
         continue;
       }
 
@@ -556,7 +587,7 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
           : computeContentHash(type: c.type, stem: c.stem, options: c.options);
       final q = Question(
         id: 'q_${_uuid.v4()}',
-        packId: packId,
+        packId: effectivePackId,
         type: c.type,
         stem: c.stem.trim(),
         options: c.options,
@@ -567,7 +598,7 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
         source: QuestionSource.imported,
         answerSource: c.answerSource,
         aiEnriched: c.aiEnriched,
-        inBank: true,
+        inBank: saveInBank,
         contentHash: hash,
         createdAt: now,
         updatedAt: now,
@@ -581,43 +612,84 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
       }
     }
 
-    if (toInsert.isEmpty && toOverwrite.isEmpty) {
-      _showSnack('没有需要入库的题目（已全部跳过或排除）');
+    final hasMistakeOnlySkips =
+        widget.targetMistakeBook && skippedDuplicateIds.isNotEmpty;
+    if (toInsert.isEmpty && toOverwrite.isEmpty && !hasMistakeOnlySkips) {
+      _showSnack(
+        widget.targetMistakeBook
+            ? '没有可导入错题本的题目（已全部排除）'
+            : '没有需要入库的题目（已全部跳过或排除）',
+      );
       return;
     }
 
     setState(() => _isCommitting = true);
     try {
-      final pack = QuestionPack(
-        id: packId,
-        name: packName,
-        sourceType: widget.initialPasteMode ? 'paste' : 'import',
-        createdAt: now,
-      );
-      await widget.controller.questionRepo.createPack(pack);
+      if (saveInBank && (toInsert.isNotEmpty || toOverwrite.isNotEmpty)) {
+        final pack = QuestionPack(
+          id: packId,
+          name: packName,
+          sourceType: widget.targetMistakeBook
+              ? (_isPasteInput ? 'mistake_paste' : 'mistake_import')
+              : (widget.initialPasteMode ? 'paste' : 'import'),
+          createdAt: now,
+        );
+        await widget.controller.questionRepo.createPack(pack);
+      }
 
       if (toInsert.isNotEmpty) {
         await widget.controller.questionRepo.insertQuestions(toInsert);
       }
+      final overwrittenIds = <String>[];
       for (final q in toOverwrite) {
-        await widget.controller.questionRepo.upsertByContentHash(q);
+        final saved =
+            await widget.controller.questionRepo.upsertByContentHash(q);
+        overwrittenIds.add(saved.id);
+      }
+
+      final String summary;
+      if (widget.targetMistakeBook) {
+        final stats =
+            await widget.controller.mistakeRepo.recordImportedMistakes(
+          [
+            ...toInsert.map((q) => q.id),
+            ...overwrittenIds,
+            ...skippedDuplicateIds,
+          ],
+          now: now,
+        );
+        final parts = <String>['已导入错题本'];
+        if (stats.added > 0) parts.add('新增错题 ${stats.added} 道');
+        if (stats.reactivated > 0) parts.add('重激活 ${stats.reactivated} 道');
+        if (stats.alreadyActive > 0) {
+          parts.add('更新活跃 ${stats.alreadyActive} 道');
+        }
+        if (saveInBank && toInsert.isNotEmpty) {
+          parts.add('同步入库 ${toInsert.length} 道新题');
+        }
+        if (overwrittenIds.isNotEmpty) {
+          parts.add('覆盖更新 ${overwrittenIds.length} 道');
+        }
+        summary = parts.join('，');
+      } else {
+        final parts = <String>['已入库 ${toInsert.length} 道新题'];
+        if (toOverwrite.isNotEmpty) {
+          parts.add('覆盖更新 ${toOverwrite.length} 道');
+        }
+        if (skippedCount > 0) {
+          parts.add('跳过重复 $skippedCount 道');
+        }
+        summary = parts.join('，');
       }
 
       await widget.controller.refreshDashboard();
       if (!mounted) return;
 
-      final parts = <String>['已入库 ${toInsert.length} 道新题'];
-      if (toOverwrite.isNotEmpty) {
-        parts.add('覆盖更新 ${toOverwrite.length} 道');
-      }
-      if (skippedCount > 0) {
-        parts.add('跳过重复 $skippedCount 道');
-      }
-      _showSnack(parts.join('，'));
+      _showSnack(summary);
       Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
-      _showSnack('入库失败：$e');
+      _showSnack(widget.targetMistakeBook ? '导入错题本失败：$e' : '入库失败：$e');
     } finally {
       if (mounted) {
         setState(() => _isCommitting = false);
@@ -634,10 +706,15 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
   @override
   Widget build(BuildContext context) {
     final title = switch (_stage) {
-      _ImportStage.intake =>
-        _isResumeMode ? '继续未完成的导入' : (_isPasteInput ? '粘贴文字导入' : '导入题库'),
-      _ImportStage.processing => '正在整理题目',
-      _ImportStage.preview => '导入预览确认',
+      _ImportStage.intake => _isResumeMode
+          ? '继续未完成的导入'
+          : (widget.targetMistakeBook
+              ? (_isPasteInput ? '粘贴错题导入' : '导入错题')
+              : (_isPasteInput ? '粘贴文字导入' : '导入题库')),
+      _ImportStage.processing =>
+        widget.targetMistakeBook ? '正在整理错题' : '正在整理题目',
+      _ImportStage.preview =>
+        widget.targetMistakeBook ? '错题导入预览' : '导入预览确认',
     };
 
     return PopScope(
@@ -808,8 +885,10 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
             minLines: 8,
             maxLines: 14,
             onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
-              labelText: '粘贴题目文本（仅支持单选/多选）',
+            decoration: InputDecoration(
+              labelText: widget.targetMistakeBook
+                  ? '粘贴错题文本（仅支持单选/多选）'
+                  : '粘贴题目文本（仅支持单选/多选）',
               alignLabelWithHint: true,
               hintText:
                   '示例：\n1. 辩证唯物主义认为物质的唯一特性是（ ）。\nA. 运动\nB. 客观实在性\nC. 可知性\nD. 永恒性\n答案：B\n解析：客观实在性是物质的唯一特性。',
@@ -827,9 +906,12 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
         ],
         TextField(
           controller: _packNameController,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: '题包 / 导入批次名称',
             hintText: '例如：2026 肖1000题马原',
+            helperText: widget.targetMistakeBook
+                ? '仅在预览页开启“同时加入正式题库”时创建正式题包'
+                : null,
           ),
         ),
         const SizedBox(height: 16),
@@ -1164,12 +1246,44 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
                       ),
                     ],
                   ),
+                  if (widget.targetMistakeBook) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      '提示：错题本模式下，即使选择“跳过重复”，对应已有题仍会自动加入或重新激活至错题本。',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ],
               ],
             ),
           ),
         ),
         const SizedBox(height: 12),
+        if (widget.targetMistakeBook) ...[
+          Card(
+            child: SwitchListTile(
+              value: _alsoAddToBank,
+              onChanged: _isCommitting
+                  ? null
+                  : (v) => setState(() => _alsoAddToBank = v),
+              title: const Text(
+                '同时加入正式题库',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                '关闭时仅保存在错题本，不影响正式题库总数，可在错题详情页随时一键转入正式题库。',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         if (_candidates.isEmpty)
           Card(
             child: Padding(
@@ -1234,8 +1348,19 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
               c.resolution == ImportResolution.skip),
         )
         .length;
+    final skippedActionableCount = widget.targetMistakeBook
+        ? active
+            .where(
+              (c) =>
+                  c.duplicateKind == DuplicateKind.exactContent &&
+                  c.resolution == ImportResolution.skip &&
+                  (c.duplicateQuestionId ?? '').isNotEmpty,
+            )
+            .length
+        : 0;
+    final actionCount = importableCount + skippedActionableCount;
 
-    final canCommit = !_isCommitting && blockedCount == 0 && importableCount > 0;
+    final canCommit = !_isCommitting && blockedCount == 0 && actionCount > 0;
 
     return SafeArea(
       child: Container(
@@ -1252,7 +1377,7 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
-                  '存在 $blockedCount 道选项少于 2 个的异常题目，请先点击“编辑”修复或“排除”后再入库。',
+                  '存在 $blockedCount 道选项少于 2 个的异常题目，请先点击“编辑”修复或“排除”后再导入。',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -1260,11 +1385,13 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
                   ),
                 ),
               )
-            else if (importableCount == 0)
+            else if (actionCount == 0)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
-                  '当前没有可入库的题目（已全部跳过或排除）。',
+                  widget.targetMistakeBook
+                      ? '当前没有可导入错题本的题目（已全部排除）。'
+                      : '当前没有可入库的题目（已全部跳过或排除）。',
                   style: TextStyle(
                     fontSize: 12,
                     color: scheme.onSurfaceVariant,
@@ -1283,7 +1410,11 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
                       ),
                     )
                   : const Icon(Icons.check_circle_outline),
-              label: Text('确认入库（$importableCount 道）'),
+              label: Text(
+                widget.targetMistakeBook
+                    ? '确认导入错题本（$actionCount 道）'
+                    : '确认入库（$actionCount 道）',
+              ),
             ),
           ],
         ),
