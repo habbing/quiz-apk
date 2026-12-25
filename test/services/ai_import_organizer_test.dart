@@ -1163,5 +1163,174 @@ D. 选项丁
       expect(directAnnotated.single.duplicateQuestionId, 'q_mistake_only');
       expect(directAnnotated.single.resolution, ImportResolution.skip);
     });
+
+    test(
+        'organizeText Mode 1, Mode 2 (complete and paused/error), and resumeImportJob forward duplicateInBankOnly=false',
+        () async {
+      const options = [
+        QuestionOption(key: 'A', text: '选项甲'),
+        QuestionOption(key: 'B', text: '选项乙'),
+        QuestionOption(key: 'C', text: '选项丙'),
+        QuestionOption(key: 'D', text: '选项丁'),
+      ];
+      final mistakeOnlyQ = _makeDbQuestion(
+        id: 'q_mistake_ai',
+        stem: 'AI路径错题查重题干是什么？',
+        options: options,
+        source: QuestionSource.imported,
+        knowledgePoints: const ['错题标签'],
+        inBank: false,
+      ).copyWith(packId: DatabaseHelper.mistakeImportPackId);
+      await questionRepo.insertQuestions([mistakeOnlyQ]);
+
+      const rawText = '''
+1. AI路径错题查重题干是什么？
+A. 选项甲
+B. 选项乙
+C. 选项丙
+D. 选项丁
+答案：A
+''';
+
+      Map<String, dynamic> directQuestionJson() => {
+            'type': 'single',
+            'stem': mistakeOnlyQ.stem,
+            'options': [
+              for (final o in options) {'key': o.key, 'text': o.text},
+            ],
+            'correctAnswers': ['A'],
+            'explanation': 'AI解析',
+            'module': '马原',
+            'knowledgePoints': ['错题标签'],
+          };
+
+      // Mode 1 enrichment (useAi: true, duplicateInBankOnly: false).
+      final mode1Organizer = AiImportOrganizer(
+        localParser: const LocalQuestionParser(),
+        aiClient: OpenAiCompatClient(
+          httpClient: MockClient((request) async {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            final userContent = ((body['messages'] as List<dynamic>)[1]
+                as Map<String, dynamic>)['content'] as String;
+            final items =
+                (jsonDecode(userContent) as Map<String, dynamic>)['questions']
+                    as List<dynamic>;
+            return _chatJsonResponse({
+              'items': [
+                for (final item in items)
+                  {
+                    'localId': (item as Map<String, dynamic>)['localId'],
+                    'module': '马原',
+                    'knowledgePoints': ['错题标签'],
+                    'explanation': '补全解析',
+                  },
+              ],
+            });
+          }),
+        ),
+        questionRepo: questionRepo,
+        sessionRepo: sessionRepo,
+      );
+      final mode1Result = await mode1Organizer.organizeText(
+        sourceName: 'm1.txt',
+        rawText: rawText,
+        settings: _makeSettings(),
+        duplicateInBankOnly: false,
+      );
+      expect(mode1Result.candidates.single.duplicateKind,
+          DuplicateKind.exactContent);
+      expect(mode1Result.candidates.single.duplicateQuestionId, 'q_mistake_ai');
+      expect(mode1Result.candidates.single.resolution, ImportResolution.skip);
+
+      // Mode 2 complete (forceAiDirect: true, duplicateInBankOnly: false).
+      final mode2Organizer = AiImportOrganizer(
+        localParser: const LocalQuestionParser(),
+        aiClient: OpenAiCompatClient(
+          httpClient: MockClient(
+            (_) async => _chatJsonResponse({'questions': [directQuestionJson()]}),
+          ),
+        ),
+        questionRepo: questionRepo,
+        sessionRepo: sessionRepo,
+      );
+      final mode2Result = await mode2Organizer.organizeText(
+        sourceName: 'm2.txt',
+        rawText: rawText,
+        settings: _makeSettings(),
+        forceAiDirect: true,
+        duplicateInBankOnly: false,
+      );
+      expect(mode2Result.candidates.single.duplicateKind,
+          DuplicateKind.exactContent);
+      expect(mode2Result.candidates.single.duplicateQuestionId, 'q_mistake_ai');
+
+      // Mode 2 paused/error path with multi-chunk text.
+      final longRaw =
+          '$rawText\n${List.filled(140, '这是一段用于触发多段解析的占位政治复习材料。').join('\n')}';
+      var chunkCalls = 0;
+      final pausedOrganizer = AiImportOrganizer(
+        localParser: const LocalQuestionParser(),
+        aiClient: OpenAiCompatClient(
+          httpClient: MockClient((_) async {
+            chunkCalls++;
+            if (chunkCalls == 1) {
+              return _chatJsonResponse({'questions': [directQuestionJson()]});
+            }
+            return http.Response('Unauthorized', 401);
+          }),
+        ),
+        questionRepo: questionRepo,
+        sessionRepo: sessionRepo,
+      );
+      final pausedResult = await pausedOrganizer.organizeText(
+        sourceName: 'm2_paused.txt',
+        rawText: longRaw,
+        settings: _makeSettings(),
+        forceAiDirect: true,
+        duplicateInBankOnly: false,
+      );
+      expect(pausedResult.resumableJobId, isNotNull);
+      expect(pausedResult.candidates.single.duplicateKind,
+          DuplicateKind.exactContent);
+      expect(
+          pausedResult.candidates.single.duplicateQuestionId, 'q_mistake_ai');
+
+      final savedJob = await sessionRepo.getActiveImportJob();
+      expect(savedJob, isNotNull);
+      expect(savedJob!.id, pausedResult.resumableJobId);
+
+      // resumeImportJob offline fallback (empty API key).
+      final offlineResume = await pausedOrganizer.resumeImportJob(
+        job: savedJob,
+        settings: _makeSettings(apiKey: ''),
+        duplicateInBankOnly: false,
+      );
+      expect(offlineResume.candidates.single.duplicateKind,
+          DuplicateKind.exactContent);
+      expect(
+          offlineResume.candidates.single.duplicateQuestionId, 'q_mistake_ai');
+
+      // resumeImportJob online completion.
+      final onlineResumeOrganizer = AiImportOrganizer(
+        localParser: const LocalQuestionParser(),
+        aiClient: OpenAiCompatClient(
+          httpClient: MockClient(
+            (_) async => _chatJsonResponse({'questions': [directQuestionJson()]}),
+          ),
+        ),
+        questionRepo: questionRepo,
+        sessionRepo: sessionRepo,
+      );
+      final onlineResume = await onlineResumeOrganizer.resumeImportJob(
+        job: savedJob,
+        settings: _makeSettings(),
+        duplicateInBankOnly: false,
+      );
+      expect(onlineResume.candidates.single.duplicateKind,
+          DuplicateKind.exactContent);
+      expect(
+          onlineResume.candidates.single.duplicateQuestionId, 'q_mistake_ai');
+      expect(onlineResume.resumableJobId, isNull);
+    });
   });
 }

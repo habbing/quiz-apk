@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:politics_quiz_app/data/database_helper.dart';
 import 'package:politics_quiz_app/models/exam.dart';
+import 'package:politics_quiz_app/models/import_job.dart';
 import 'package:politics_quiz_app/models/mistake.dart';
 import 'package:politics_quiz_app/models/module.dart';
 import 'package:politics_quiz_app/models/question.dart';
@@ -900,5 +901,69 @@ D. 答案丁
     expect(tester.takeException(), isNull);
     expect(find.text('导入错题文件'), findsNothing);
     expect(find.text('粘贴错题'), findsNothing);
+  });
+
+  testWidgets(
+      'ImportFlowScreen(targetMistakeBook: true) warns that resuming from BankScreen will not auto-add to mistake book',
+      (WidgetTester tester) async {
+    const opts = [
+      QuestionOption(key: 'A', text: '选项甲'),
+      QuestionOption(key: 'B', text: '选项乙'),
+      QuestionOption(key: 'C', text: '选项丙'),
+      QuestionOption(key: 'D', text: '选项丁'),
+    ];
+    final job = ImportJob(
+      id: 'job_mistake_resume_1',
+      sourceName: 'mistakes_chunked.txt',
+      rawText: 'raw',
+      totalChunks: 3,
+      completedChunks: 1,
+      parsedItems: [
+        ParsedCandidateQuestion(
+          localId: 'cand_resume_1',
+          type: QuestionType.single,
+          stem: '断点续传测试错题题干',
+          options: opts,
+          correctAnswers: const ['A'],
+          explanation: '解析',
+          moduleId: 'mod_mayuan',
+          suggestedModuleName: '马原',
+          knowledgePoints: const ['物质观'],
+          answerSource: AnswerSource.provided,
+          aiEnriched: true,
+          contentHash: computeContentHash(
+            type: QuestionType.single,
+            stem: '断点续传测试错题题干',
+            options: opts,
+          ),
+          normalizedStem: normalizeStemForWarning('断点续传测试错题题干'),
+        ),
+      ],
+      status: ImportJobStatus.paused,
+      updatedAt: 1000,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: ImportFlowScreen(
+          controller: controller,
+          resumeJob: job,
+          targetMistakeBook: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('预览已暂存题目（1 道）'));
+    await pumpUntilFound(tester, find.text('错题导入预览'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('提示：本次分段任务尚未全部完成，已自动保存断点，可稍后在题库页点击“继续未完成的导入”。'),
+      findsNothing,
+    );
+    expect(find.textContaining('按普通题库模式入库'), findsOneWidget);
+    expect(find.textContaining('不会自动加入错题本'), findsOneWidget);
   });
 }

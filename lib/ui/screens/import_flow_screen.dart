@@ -1148,8 +1148,15 @@ class _ImportFlowScreenState extends State<ImportFlowScreen> {
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: Text(
-              '提示：本次分段任务尚未全部完成，已自动保存断点，可稍后在题库页点击“继续未完成的导入”。',
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+              widget.targetMistakeBook
+                  ? '提示：本次分段任务尚未全部完成，已自动保存断点。若稍后从题库页点击“继续未完成的导入”，将按普通题库模式入库（不会自动加入错题本），建议现在直接导入已整理题目。'
+                  : '提示：本次分段任务尚未全部完成，已自动保存断点，可稍后在题库页点击“继续未完成的导入”。',
+              style: TextStyle(
+                fontSize: 12,
+                color: widget.targetMistakeBook
+                    ? semantics.warning
+                    : scheme.onSurfaceVariant,
+              ),
             ),
           ),
         ],
